@@ -1,0 +1,92 @@
+# Publish npm. Started by hand from the default branch. It publishes only the named files
+# under .github/release/, whose sha256 is pinned below, and never builds anything: each file was
+# built and leak-scanned before it was added here. A different byte stops the run.
+# Set up once: environment `npm` (required reviewer, default branch only) and a trusted
+# publisher for this repository, workflow publish.yml, environment npm. No registry token.
+name: Publish to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check the files only; publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'vedika-io/vedika-sdk-javascript' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify release files and SHA-256 hashes
+        run: |
+          set -euo pipefail
+          test -d .github/release
+          test ! -L .github
+          test ! -L .github/release
+          cd .github/release
+          shopt -s dotglob nullglob
+          files=(*)
+          test "${#files[@]}" -eq 1
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+          done
+          sha256sum --strict -c - <<'SUMS'
+          a217f853b7206f8844f9375afb5f2a94e128f42a28ec64697d2760fd36d85385  vedika-io-sdk-4.0.1.tgz
+          SUMS
+
+  publish:
+    needs: check
+    if: inputs.dry_run == false && github.repository == 'vedika-io/vedika-sdk-javascript' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@vedika-io/sdk/v/4.0.1
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify release files and SHA-256 hashes
+        run: |
+          set -euo pipefail
+          test -d .github/release
+          test ! -L .github
+          test ! -L .github/release
+          cd .github/release
+          shopt -s dotglob nullglob
+          files=(*)
+          test "${#files[@]}" -eq 1
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+          done
+          sha256sum --strict -c - <<'SUMS'
+          a217f853b7206f8844f9375afb5f2a94e128f42a28ec64697d2760fd36d85385  vedika-io-sdk-4.0.1.tgz
+          SUMS
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish with the trusted publisher
+        run: |
+          set -euo pipefail
+          minimum=11.5.1
+          test "$(printf '%s\n%s\n' "$minimum" "$(npm --version)" | sort -V | head -1)" = "$minimum"
+          test "$(date -u +%s)" -lt 1797177600
+          npm publish ./.github/release/vedika-io-sdk-4.0.1.tgz --ignore-scripts --access public --provenance
