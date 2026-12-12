@@ -72,6 +72,13 @@ describe('public package text', () => {
   test('customer-facing files name no stack or vendor', () => {
     const STACK =
       /\b(?:rust|aws|amazon web services|bedrock|cerebras|openai|anthropic|claude|minimax|prokerala)\b|\bTS\s*(?:->|→)/i;
+    // Only the three copied guide footers have this public comparison link.
+    const guides = ['authentication', 'installation', 'quickstart'].map((name) =>
+      path.join('tests', 'fixtures', 'reference', 'guides', `${name}.html`),
+    );
+    const link = '<a href="/swiss-ephemeris-vs-prokerala">Ephemeris Comparison</a>';
+    const mentionsVendor = (file, line) =>
+      STACK.test(guides.includes(file) ? line.split(link).join('') : line);
     const self = path.join('tests', path.basename(__filename));
     const shipped = fs.existsSync(path.join(root, 'dist')) ? walk('dist') : [];
     const files = ['README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', ...walk('src'), ...walk('examples'), ...walk('tests'), ...shipped]
@@ -80,12 +87,16 @@ describe('public package text', () => {
       read(file)
         .split('\n')
         .map((line, index) => [line, index + 1])
-        .filter(([line]) => STACK.test(line))
+        .filter(([line]) => mentionsVendor(file, line))
         .map(([line, number]) => `${file}:${number}: ${line.trim().slice(0, 120)}`),
     );
     expect(offenders).toEqual([]);
     // Known-positive controls: the exact shapes that shipped before.
     expect(STACK.test('validated against the recorded Rust response fixtures')).toBe(true);
+    expect(mentionsVendor(guides[0], `<li>${link}</li>`)).toBe(false);
+    expect(mentionsVendor('README.md', link)).toBe(true);
+    expect(mentionsVendor(guides[0], link.replace('prokerala', 'prokerala/other'))).toBe(true);
+    expect(mentionsVendor(guides[0], `${link} and data from prokerala`)).toBe(true);
     expect(STACK.test('single region (AWS `ap-south-1`, Mumbai)')).toBe(true);
     expect(STACK.test('// TS→Rust transition-tolerant surfaces (3.0.6)')).toBe(true);
     // And it leaves ordinary words alone.
