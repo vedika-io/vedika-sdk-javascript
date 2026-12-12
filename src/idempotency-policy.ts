@@ -39,6 +39,15 @@ const CERTIFIED: ReadonlyArray<readonly [string, string, readonly string[]]> = [
   ['GET', '/v2/lifestyle/zodiac-gift/{sign}', ['Idempotency-Key']],
   ['GET', '/v2/lifestyle/zodiac-travel/{sign}', ['Idempotency-Key']],
   ['POST', '/v2/reports/prebuilt/generate', ['Idempotency-Key']],
+  // Palm reading: a paid read of a photo, a follow-up answer, a comparison, a chart
+  // reading and a PDF report each store their result under the retry key, so a resend
+  // returns the same result instead of charging again. Deleting a reading is free and
+  // carries no key.
+  ['POST', '/v2/palmistry/ai-reading', ['Idempotency-Key']],
+  ['POST', '/v2/palmistry/ask', ['Idempotency-Key']],
+  ['POST', '/v2/palmistry/compatibility', ['Idempotency-Key']],
+  ['POST', '/v2/palmistry/with-chart', ['Idempotency-Key']],
+  ['POST', '/v2/palmistry/report-pdf', ['Idempotency-Key']],
 ];
 
 interface CertifiedRule { method: string; pattern: RegExp; headers: readonly string[]; }

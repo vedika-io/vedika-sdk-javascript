@@ -3,6 +3,8 @@
  * TypeScript type definitions for the Vedika Astrology API.
  */
 
+import type { QuestionImage } from './question-images';
+
 /**
  * Birth details for astrological calculations
  */
@@ -198,6 +200,8 @@ export interface VoiceQuery {
   allow_general?: boolean;
   /** Existing conversation to continue */
   conversationId?: string;
+  /** Voice persona id, sent as `x-vedika-voice-persona` (the tier's default voice when omitted) */
+  persona?: string;
 }
 
 /**
@@ -453,7 +457,8 @@ export type QuestionFinishReason = 'complete' | 'length' | 'budgetExceeded' | 's
  * - `'upstream_unavailable'` and `'upstream_timeout'`: the answer was built
  *   from your computed chart alone.
  */
-export type QuestionDegradedReason = 'budget_truncated' | 'upstream_unavailable' | 'upstream_timeout';
+export type QuestionDegradedReason = 'budget_truncated' | 'upstream_unavailable' | 'upstream_timeout'
+  | 'conversation_memory_unavailable';
 
 /**
  * The `metadata` of an AI question response, and of the `completed` frame of
@@ -473,7 +478,18 @@ export type QuestionDegradedReason = 'budget_truncated' | 'upstream_unavailable'
  * frame (`finishReason`, `truncated`, `degraded` and `degradedReason`), and a
  * cut-off stream is not charged either; the text it already delivered stays with you.
  */
+/** Trusted USER context, never an inference from assistant text or a generic refusal. */
+export interface UserCrisisSafety {
+  category: 'user_crisis';
+  source: 'current_user' | 'prior_user';
+  imminent: boolean;
+  /** Full localized support copy alongside a completed ordinary answer. Render as a nonblocking card. */
+  supportCard?: string;
+}
+
 export interface QuestionResponseMetadata {
+  /** Actual current/prior user crisis context; optional for old servers. */
+  safety?: UserCrisisSafety;
   /** The tier you asked for, echoed back. */
   speed?: QuestionSpeed;
   /** The language the answer was written in. */
@@ -501,6 +517,12 @@ export interface QuestionResponseMetadata {
  * for the codes.
  */
 export interface QuestionGenerationControls {
+  /**
+   * Up to 5 photos to read with the question, such as a photo of a kundli
+   * chart. Needs `speed: 'pro-ultra'`. Refusals carry an
+   * {@link ImageInputErrorCode} and are not charged.
+   */
+  images?: QuestionImage[];
   /**
    * Delivery tier. `standard` (default), `fast`, `eco` or `pro-ultra`.
    * `fast` trades some depth for latency; `pro-ultra` selects the Pro Ultra tier.
@@ -2284,6 +2306,7 @@ export interface VastuDetailedFloorPlanAuditData {
   "scoring": { "version": string; "unit": string; "formula": string; "basis": string; "comparisonBasis": string; "classification": string; "inputPlacementCount": number; "uniquePlacementCount": number; "duplicatePlacementCount": number; "verified": false; };
   "completeness": { "status": "partial" | "computed_from_supplied_input"; "computedComponents": Array<string>; "missingInputs": Array<string>; "projectedCellCount": number; "physicalCoverageVerified": false; "note": string; };
   "notAssessed"?: Array<{ "room": string; "zone": string; "reason": "no placement rule for this space type"; "graded": false; }>;
+  "gradedAs"?: Array<{ "roomType": string; "zone": string; "gradedAs": "guest" | "study" | "bedroom"; "basis": "modern Vastu consultancy practice proxy"; }>;
   "scoreNote"?: string;
   "merchantCatalogId"?: string;
   "merchantCatalogRevision"?: number;
@@ -2446,6 +2469,7 @@ export interface VastuFloorPlanAuditData {
   "scoring": { "version": string; "unit": string; "formula": string; "basis": string; "comparisonBasis": string; "classification": string; "inputPlacementCount": number; "uniquePlacementCount": number; "duplicatePlacementCount": number; "verified": false; };
   "textParse"?: { "version": string; "transliterations": string; "grammar": string; "coverage": string; "supportedLanguages": Array<string>; "roomVocabulary": Array<string>; "directionVocabulary": Array<string>; "unparsedClauses": Array<string>; "parsedClauseCount": number; };
   "notAssessed"?: Array<{ "room": string; "zone": string; "reason": "no placement rule for this space type"; "graded": false; }>;
+  "gradedAs"?: Array<{ "roomType": string; "zone": string; "gradedAs": "guest" | "study" | "bedroom"; "basis": "modern Vastu consultancy practice proxy"; }>;
   "scoreNote"?: string;
   "merchantCatalogId"?: string;
   "merchantCatalogRevision"?: number;
@@ -2673,7 +2697,7 @@ export interface VastuPlanAuditData {
   "grade": string | null;
   "summary": string;
   "zoneCompliance": Array<Record<string, VastuJsonValue>>;
-  "roomByRoom": Array<{ "room"?: string; "zone"?: string; "zoneSource"?: string; "ideal"?: string | null; "verdict"?: string; "severity"?: string; "defect"?: string | null; "remedy"?: string | null; "remedyClassification"?: string | null; "remedySource"?: string | null; "source"?: string; "verified"?: boolean; "computed"?: boolean; "classification"?: string; "ruleProvenance"?: Record<string, VastuJsonValue>; "tradition"?: string; "statedZone"?: string; "zoneConflict"?: true; "mappedItems"?: Array<{ "remedyKey": string; "itemId": string; "kind": "sku" | "service"; "label": string; "availability": "in_stock" | "out_of_stock" | "on_request" | "unavailable"; "link"?: string | null; "referralRef"?: string | null; }>; }>;
+  "roomByRoom": Array<{ "room"?: string; "zone"?: string; "zoneSource"?: string; "ideal"?: string | null; "verdict"?: string; "severity"?: string; "defect"?: string | null; "remedy"?: string | null; "remedyClassification"?: string | null; "remedySource"?: string | null; "source"?: string; "verified"?: boolean; "computed"?: boolean; "classification"?: string; "ruleProvenance"?: Record<string, VastuJsonValue>; "tradition"?: string; "statedZone"?: string; "zoneConflict"?: true; "mappedItems"?: Array<{ "remedyKey": string; "itemId": string; "kind": "sku" | "service"; "label": string; "availability": "in_stock" | "out_of_stock" | "on_request" | "unavailable"; "link"?: string | null; "referralRef"?: string | null; }>; "classifiedAs"?: string; }>;
   "defects": Array<{ "room"?: string; "zone"?: string; "severity"?: string; "issue"?: string; "remedy"?: string; "source"?: string; "verified"?: boolean; "tradition"?: string; "remedyType"?: string; "remedyClassification"?: string | null; "remedySource"?: string | null; "mappedItems"?: Array<{ "remedyKey": string; "itemId": string; "kind": "sku" | "service"; "label": string; "availability": "in_stock" | "out_of_stock" | "on_request" | "unavailable"; "link"?: string | null; "referralRef"?: string | null; }>; }>;
   "remedies": Array<{ "priority"?: number; "room"?: string; "zone"?: string; "severity"?: string; "action"?: string; "source"?: string; "verified"?: boolean; "tradition"?: string; "remedyType"?: string; "remedyClassification"?: string | null; "remedySource"?: string | null; "remedyKey"?: string | null; "remedyParams"?: Record<string, VastuJsonValue>; "mappedItems"?: Array<{ "remedyKey": string; "itemId": string; "kind": "sku" | "service"; "label": string; "availability": "in_stock" | "out_of_stock" | "on_request" | "unavailable"; "link"?: string | null; "referralRef"?: string | null; }>; }>;
   "elementBalance": Record<string, VastuJsonValue>;
@@ -2788,6 +2812,7 @@ export interface VastuPlanImportData {
   "scale": { "metersPerUnit": number | null; "source": string; };
   "dimensions": Array<{ "text": string; "start": Array<number>; "end": Array<number>; "confidence": number; }>;
   "confidence": Record<string, VastuJsonValue>;
+  "warnings"?: Array<{ "code": "plot-is-image-frame"; "message": string; }>;
   "needsReview": Array<{ "field": string; "reason": string; }>;
   "analysisReady": boolean;
   "source": { "method": "vector" | "ocr" | "vision"; "document": { "page": number; "pageCount": number; } | null; };
@@ -2809,6 +2834,8 @@ export interface VastuPlanImportDxfData {
   "inputUnits"?: string;
   "metresPerInputUnit"?: number;
   "canonicalUnits"?: "m";
+  "storeys"?: Array<{ "index": number; "label": string; "roomCount": number; "bounds": { "minX": number; "minY": number; "maxX": number; "maxY": number; }; }>;
+  "warnings"?: Array<{ "code": string; "roomId"?: string; "name"?: string; "severity"?: string; "storey"?: string; "index"?: number; "suggestedTrueNorthDeg"?: number; "detail": string; }>;
 }
 export interface VastuPlanImportIfcData {
   "schema": string;
@@ -3291,6 +3318,7 @@ export interface VastuScansTimelapseData {
 }
 export interface VastuSingleRoomAuditData {
   "input": Record<string, VastuJsonValue>;
+  "gradedAs"?: Array<{ "roomType": string; "zone": string; "gradedAs": "guest" | "study" | "bedroom"; "basis": "modern Vastu consultancy practice proxy"; }>;
   "compliance": string;
   "severity": string;
   "recommendedZone": string | null;

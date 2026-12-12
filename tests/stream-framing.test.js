@@ -1,6 +1,6 @@
 const http = require("node:http");
 const { Readable } = require("node:stream");
-const { VedikaClient } = require("../dist");
+const { VedikaClient, NetworkError } = require("../dist");
 const cases = require("./fixtures/sse-events.json");
 
 const query = {
@@ -71,7 +71,7 @@ test("yields an event before EOF and closes the source on cancellation", async (
   expect(closed).toBe(true);
 });
 
-test("propagates a mid-stream failure without retrying or delivering partial data", async () => {
+test("a mid-stream failure becomes a typed NetworkError, without retrying or delivering partial data", async () => {
   const failure = new Error("connection lost");
   async function* source() {
     yield Buffer.from("data: first\n\ndata: partial");
@@ -83,7 +83,10 @@ test("propagates a mid-stream failure without retrying or delivering partial dat
     .mockResolvedValue({ data: source() });
   const stream = client.askQuestionStream(query);
   expect((await stream.next()).value).toBe("first");
-  await expect(stream.next()).rejects.toBe(failure);
+  // The raw transport error is never handed back (it can hold the key and the request body).
+  const error = await stream.next().catch((e) => e);
+  expect(error).toBeInstanceOf(NetworkError);
+  expect(error).not.toBe(failure);
   expect(post).toHaveBeenCalledTimes(1);
 });
 

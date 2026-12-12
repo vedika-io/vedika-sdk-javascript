@@ -93,13 +93,37 @@ import {
   TimeoutError,
   ServerError,
   NetworkError,
+  InvalidInputError,
   DailyLimitExceededError,
   ProUltraUnavailableError,
   OutputBudgetExhaustedError,
   QuestionErrorCode,
 } from './exceptions';
 import { certifiedIdempotencyHeaders } from './idempotency-policy';
-import { sseData } from './sse';
+import { sseData, sseEvents } from './sse';
+import { QuestionStream, askUserReplyText, guardChunks, readResponseMeta } from './stream-events';
+import { bodyChunks, streamAdapter } from './stream-body';
+import { encodeQuestionImages } from './question-images';
+import {
+  PALM_DEFAULT_TIMEOUT_MS,
+  assertPalmReadingId,
+  buildPalmReadBody,
+  decodePalmPdf,
+} from './palmistry';
+import type {
+  PalmAnswer,
+  PalmAskRequest,
+  PalmCallOptions,
+  PalmCompatibility,
+  PalmCompatibilityRequest,
+  PalmDeleteResult,
+  PalmReadRequest,
+  PalmReading,
+  PalmReportPdf,
+  PalmReportPdfRequest,
+  PalmWithChart,
+  PalmWithChartRequest,
+} from './palmistry';
 import type { VoiceQuery, VoiceResult, VoiceMetaHeader, VoiceResponse } from './types';
 // Value import (runtime helper) — transition-tolerant western normalizer (3.0.6).
 import { normalizeWesternRelationship, VASTU_OPERATIONS } from './types';
@@ -264,10 +288,11 @@ async function readErrorBody(data: any): Promise<Record<string, any> | undefined
       const parsed = JSON.parse(new TextDecoder().decode(bytes));
       return parsed && typeof parsed === 'object' ? parsed : undefined;
     }
-    if (typeof data === 'object' && typeof data[Symbol.asyncIterator] === 'function' && typeof data.on === 'function') {
+    const nodeStream = typeof data[Symbol.asyncIterator] === 'function' && typeof data.on === 'function';
+    if (typeof data === 'object' && (nodeStream || typeof data.getReader === 'function')) {
       const chunks: Uint8Array[] = [];
       let size = 0;
-      for await (const chunk of data) {
+      for await (const chunk of bodyChunks(data)) {
         const part: Uint8Array = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
         size += part.length;
         if (size > 65536) return undefined;
@@ -291,7 +316,7 @@ async function readErrorBody(data: any): Promise<Record<string, any> | undefined
  * `reference/gate-obstructions`) are GET-only (a POST returns 405);
  * `direction/declination` is a GET+POST dual whose verified path is
  * GET-with-query. Everything else is POST. Kept in sync with
- * VASTU_GET_REFERENCE_ROUTES + VASTU_DUAL_ROUTE in vedika-v2/src/vastu.rs.
+ * the server's Vastu route tables.
  */
 function isVastuGetOp(op: string): boolean {
   return (op === 'rules/versions' || op.startsWith('reference/')) || op === 'direction/declination' || VASTU_JOB_GET_PATH.test(op);
@@ -317,8 +342,21 @@ function assertVastuJobId(jobId: unknown): string {
  * validates the values and refuses unsupported ones before billing; nothing is
  * checked here.
  */
+/** A question for the answer stream: the usual query plus the conversation to continue. */
+export type StreamQuestionQuery = QuestionQuery & QuestionGenerationControls & {
+  /** Continue this conversation (from `completed.conversationId`). */
+  conversationId?: string;
+};
+
+/** Options for opening an answer stream. */
+export interface StreamRequestOptions {
+  /** Aborting stops the request and closes the stream. */
+  signal?: AbortSignal;
+}
+
 function generationControlFields(query: QuestionGenerationControls): QuestionGenerationControls {
   const fields: QuestionGenerationControls = {};
+  if (query.images?.length) fields.images = encodeQuestionImages(query.images);
   if (query.speed) fields.speed = query.speed;
   if (query.version) fields.version = query.version;
   if (query.detail) fields.detail = query.detail;
@@ -578,6 +616,8 @@ export class VedikaClient {
   private defaultLanguage: string;
   /** Maximum automatic retries for safe (idempotent) requests. 0 disables retry. */
   private maxRetries: number;
+  /** The client-wide timeout in milliseconds; palm calls use the longer of this and the palm default. */
+  private timeoutMs: number;
   /** `method path` pairs the server refused with IDEMPOTENCY_NOT_SUPPORTED: never keyed again. */
   private idempotencyUnsupported = new Set<string>();
 
@@ -600,6 +640,7 @@ export class VedikaClient {
 
     const baseURL = options.baseUrl || 'https://api.vedika.io';
     const timeout = options.timeout || 60000;
+    this.timeoutMs = timeout;
 
     // Validate before creating a transport that holds credential headers.
     const allowedOrigin = assertSafeBaseUrl(baseURL).origin;
@@ -612,7 +653,7 @@ export class VedikaClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
-        'User-Agent': 'vedika-javascript-sdk/3.2.2',
+        'User-Agent': 'vedika-javascript-sdk/3.3.1',
       },
       // Credential-routing hardening, NODE TRANSPORT ONLY: no redirect is
       // ever followed. Stripping auth headers is not enough, because a 307 or
@@ -740,7 +781,17 @@ export class VedikaClient {
           await this.sleep(decision);
           return this.client.request(config);
         }
-        return this.handleError(error, body);
+        try {
+          return this.handleError(error, body);
+        } catch (typed) {
+          // Quote-able ids on every failed call: the request id and rate-limit headers.
+          if (typed instanceof VedikaAPIError && error.response) {
+            const meta = readResponseMeta(error.response.headers);
+            if (meta.requestId !== undefined) typed.requestId = meta.requestId;
+            if (meta.rateLimit !== undefined) typed.rateLimit = meta.rateLimit;
+          }
+          throw typed;
+        }
       }
     );
   }
@@ -973,21 +1024,86 @@ export class VedikaClient {
    * }
    * ```
    */
-  async *askQuestionStream(query: QuestionQuery & QuestionGenerationControls): AsyncGenerator<string> {
-    const response = await this.client.post(
-      '/api/v1/astrology/query/stream',
-      {
-        question: query.question,
-        birthDetails: query.birthDetails,
-        language: query.language || this.defaultLanguage,
-        ...generationControlFields(query),
-      },
-      {
-        responseType: 'stream',
-      }
-    );
+  async *askQuestionStream(
+    query: StreamQuestionQuery,
+    options?: StreamRequestOptions,
+  ): AsyncGenerator<string> {
+    const response = await this.openStream(query, options);
+    yield* sseData(guardChunks(response.data, options?.signal));
+  }
 
-    yield* sseData(response.data);
+  /**
+   * Open the answer stream and read it as typed events.
+   *
+   * Every frame arrives named and parsed (`started`, `clause`, `ask_user`,
+   * `completed`, ...); an unknown frame is `type: 'unknown'`, never an error.
+   * The returned stream also carries `requestId` and `rateLimit` from the
+   * response headers, and `finalAnswer()` reads it to the end. Pass
+   * `signal` to cancel: aborting stops the request and closes the stream.
+   *
+   * @example
+   * ```typescript
+   * const stream = await client.streamQuestion({ question, birthDetails });
+   * for await (const event of stream) {
+   *   if (event.type === 'clause') process.stdout.write(event.data.text);
+   *   if (event.type === 'ask_user') showCard(event.data);
+   * }
+   * console.log(stream.conversationId, stream.requestId);
+   * ```
+   */
+  async streamQuestion(query: StreamQuestionQuery, options?: StreamRequestOptions): Promise<QuestionStream> {
+    const response = await this.openStream(query, options);
+    return new QuestionStream(sseEvents(guardChunks(response.data, options?.signal)), readResponseMeta(response.headers));
+  }
+
+  /**
+   * Answer an `ask_user` question: sends the picked label(s) as the next
+   * question on the same conversation. The server keeps no pending state, so
+   * this is an ordinary next turn. A pick that is not one of the offered
+   * labels is the user's own words ("Other") and is sent as typed.
+   *
+   * @param picks - The label of the option picked, or labels for a multi-select
+   * @param context - `conversationId` (from the turn that asked) and the birth details
+   */
+  async replyToAskUser(
+    picks: string | string[],
+    context: Omit<StreamQuestionQuery, 'question' | 'conversationId'> & { conversationId: string },
+    options?: StreamRequestOptions,
+  ): Promise<QuestionStream> {
+    if (!context?.conversationId) {
+      throw new InvalidInputError('replyToAskUser needs the conversationId of the turn that asked');
+    }
+    let question: string;
+    try {
+      question = askUserReplyText(picks);
+    } catch (error) {
+      throw new InvalidInputError((error as Error).message);
+    }
+    return this.streamQuestion({ ...context, question }, options);
+  }
+
+  private async openStream(query: StreamQuestionQuery, options?: StreamRequestOptions) {
+    try {
+      return await this.client.post(
+        '/api/v1/astrology/query/stream',
+        {
+          question: query.question,
+          birthDetails: query.birthDetails,
+          language: query.language || this.defaultLanguage,
+          ...(query.conversationId && { conversationId: query.conversationId }),
+          ...generationControlFields(query),
+        },
+        {
+          responseType: 'stream',
+          ...streamAdapter(),
+          ...(options?.signal && { signal: options.signal }),
+        }
+      );
+    } catch (error) {
+      // Cancelled before the answer began: say so, with no request attached to the error.
+      if (options?.signal?.aborted) throw new NetworkError('The request was cancelled.');
+      throw error;
+    }
   }
 
   /**
@@ -1276,7 +1392,7 @@ export class VedikaClient {
   }
 
   // ═══════════════════════════════════════════
-  // Vastu (101 logical operations, mounted under two public aliases)
+  // Vastu (103 logical operations, mounted under two public aliases)
   //
   // Vastu takes a BUILDING (plot polygon, rooms, compass zone), never a
   // birth chart. Real paths are verified against the 82-operation
@@ -1870,6 +1986,137 @@ export class VedikaClient {
   }
 
   // ═══════════════════════════════════════════
+  // Palm reading
+  // ═══════════════════════════════════════════
+
+  /**
+   * POST a palm route. Palm calls are slow, so the timeout is at least
+   * {@link PALM_DEFAULT_TIMEOUT_MS} unless the caller sets one. The paid routes
+   * get a retry key from the policy in idempotency-policy.ts (or the caller's
+   * own), which is what makes an automatic retry safe.
+   */
+  private async palmPost<T>(
+    path: string,
+    body: Record<string, unknown>,
+    options: PalmCallOptions | undefined,
+    defaultTimeout: number,
+  ): Promise<T> {
+    const key = options?.idempotencyKey;
+    if (key !== undefined && (typeof key !== 'string' || !key.trim())) {
+      throw new ValidationError('idempotencyKey must be a nonblank string');
+    }
+    const timeout = options?.timeout ?? defaultTimeout;
+    if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
+      throw new ValidationError('timeout must be a positive number of milliseconds');
+    }
+    const response = await this.client.request<T>({
+      method: 'POST',
+      url: path,
+      data: body,
+      timeout,
+      maxBodyLength: Infinity,
+      ...(key !== undefined && { headers: { 'Idempotency-Key': key.trim() } }),
+    });
+    return response.data;
+  }
+
+  /**
+   * Palm reading from a photo, then follow-ups on the stored reading.
+   *
+   * @example
+   * ```typescript
+   * const reading = await client.palmistry.read({ image: './palm.jpg', hand: 'right' });
+   * const answer = await client.palmistry.ask({
+   *   readingId: reading.readingId,
+   *   question: 'Meri career line kaisi hai?',
+   *   language: 'hinglish',
+   * });
+   * const pdf = await client.palmistry.reportPdfBytes({ readingId: reading.readingId });
+   * await client.palmistry.deleteReading(reading.readingId);
+   * ```
+   */
+  public palmistry = {
+    /**
+     * Read one palm photo, or both hands from two photos. Returns the reading
+     * and its `readingId`. A photo that is not a palm, or too unclear, throws a
+     * `ValidationError` (422, not charged); see `palmRetakeTips`.
+     */
+    read: async (request: PalmReadRequest, options?: PalmCallOptions): Promise<PalmReading> =>
+      this.palmPost<PalmReading>('/v2/palmistry/ai-reading', buildPalmReadBody(request), options, this.palmTimeout()),
+
+    /** Ask a follow-up question about a stored reading, in English, Hindi or Hinglish. */
+    ask: async (request: PalmAskRequest, options?: PalmCallOptions): Promise<PalmAnswer> => {
+      const body: Record<string, unknown> = {
+        readingId: assertPalmReadingId(request?.readingId),
+        question: request?.question,
+      };
+      if (request.language !== undefined) body.language = request.language;
+      if (request.history !== undefined) body.history = request.history;
+      return this.palmPost<PalmAnswer>('/v2/palmistry/ask', body, options, this.palmTimeout());
+    },
+
+    /** Compare two stored palm readings. */
+    compatibility: async (request: PalmCompatibilityRequest, options?: PalmCallOptions): Promise<PalmCompatibility> => {
+      const body: Record<string, unknown> = {
+        readingIdA: assertPalmReadingId(request?.readingIdA, 'readingIdA'),
+        readingIdB: assertPalmReadingId(request?.readingIdB, 'readingIdB'),
+      };
+      if (request.language !== undefined) body.language = request.language;
+      if (request.nameA !== undefined) body.nameA = request.nameA;
+      if (request.nameB !== undefined) body.nameB = request.nameB;
+      return this.palmPost<PalmCompatibility>('/v2/palmistry/compatibility', body, options, this.palmTimeout());
+    },
+
+    /** Set a stored palm reading beside the birth chart. */
+    withChart: async (request: PalmWithChartRequest, options?: PalmCallOptions): Promise<PalmWithChart> => {
+      const body: Record<string, unknown> = {
+        readingId: assertPalmReadingId(request?.readingId),
+        datetime: request.datetime,
+        latitude: request.latitude,
+        longitude: request.longitude,
+      };
+      if (request.timezone !== undefined) body.timezone = request.timezone;
+      if (request.language !== undefined) body.language = request.language;
+      return this.palmPost<PalmWithChart>('/v2/palmistry/with-chart', body, options, this.palmTimeout());
+    },
+
+    /** The PDF report as the API returns it (`pdfBase64` holds the file). */
+    reportPdf: async (request: PalmReportPdfRequest, options?: PalmCallOptions): Promise<PalmReportPdf> =>
+      this.palmPost<PalmReportPdf>('/v2/palmistry/report-pdf', this.palmReportBody(request), options, this.palmTimeout()),
+
+    /** The PDF report as bytes, ready to write to a file (a `Buffer` in Node). */
+    reportPdfBytes: async (request: PalmReportPdfRequest, options?: PalmCallOptions): Promise<Uint8Array> =>
+      decodePalmPdf(await this.palmistry.reportPdf(request, options)),
+
+    /**
+     * Delete a stored reading. Free. An unknown, expired or foreign id throws a
+     * `VedikaAPIError` with status 404 and code `PALM_READING_NOT_FOUND`; a
+     * delete that is sent twice answers 404 the second time, so this call is
+     * not retried automatically after a lost response.
+     */
+    deleteReading: async (readingId: string, options?: Pick<PalmCallOptions, 'timeout'>): Promise<PalmDeleteResult> =>
+      this.palmPost<PalmDeleteResult>(
+        '/v2/palmistry/delete-reading',
+        { readingId: assertPalmReadingId(readingId) },
+        options,
+        this.timeoutMs,
+      ),
+  };
+
+  private palmTimeout(): number {
+    return Math.max(this.timeoutMs, PALM_DEFAULT_TIMEOUT_MS);
+  }
+
+  private palmReportBody(request: PalmReportPdfRequest): Record<string, unknown> {
+    const body: Record<string, unknown> = { readingId: assertPalmReadingId(request?.readingId) };
+    if (request.language !== undefined) body.lang = request.language;
+    if (request.name !== undefined) body.name = request.name;
+    if (request.branding !== undefined) body.branding = request.branding;
+    if (request.includeChart !== undefined) body.includeChart = request.includeChart;
+    return body;
+  }
+
+  // ═══════════════════════════════════════════
   // Extended Domains
   // ═══════════════════════════════════════════
 
@@ -2301,7 +2548,7 @@ export class VedikaClient {
     const response = await this.client.post('/api/v1/voice', form, {
       responseType: 'arraybuffer',
       // Let axios/browser set the multipart boundary; drop the JSON default.
-      headers: { 'Content-Type': undefined as any },
+      headers: { 'Content-Type': undefined, ...(query.persona ? { 'x-vedika-voice-persona': query.persona } : {}) },
       // Accept both binary audio (audio/wav or audio/mpeg) and application/json (TTS fallback)
       // so we can branch on the response content-type.
       validateStatus: (s) => s >= 200 && s < 300,

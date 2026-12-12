@@ -26,6 +26,10 @@ export class VedikaAPIError extends Error {
   public code?: string;
   /** The parsed JSON error body, when the server sent one. */
   public body?: Record<string, any>;
+  /** The server's `x-request-id` for the failed call; quote it to support. */
+  public requestId?: string;
+  /** The rate-limit headers of the failed call, when the server sent them. */
+  public rateLimit?: { limit?: number; remaining?: number; reset?: number; policy?: string };
 
   constructor(message: string, statusCode?: number, details?: VedikaErrorDetails) {
     super(message);
@@ -288,6 +292,27 @@ export class ValidationError extends VedikaAPIError {
     super(message, 422, details);
     this.name = 'ValidationError';
     Object.setPrototypeOf(this, ValidationError.prototype);
+  }
+}
+
+/**
+ * An input mistake the SDK caught itself, before anything was sent: an empty or unreadable
+ * photo, a missing file, an id that is not a palm id, a bad timeout.
+ *
+ * It is still a {@link ValidationError} (`instanceof ValidationError` keeps working), but it is
+ * not a server refusal: `code` is `"INVALID_INPUT"`, `statusCode` is `undefined` (there was no
+ * response) and `raisedBeforeSend` is `true`. Nothing was sent and nothing was charged.
+ */
+export class InvalidInputError extends ValidationError {
+  /** Always `true`: the SDK raised this before sending any request. */
+  public readonly raisedBeforeSend = true as const;
+
+  constructor(message: string) {
+    super(message, { code: 'INVALID_INPUT' });
+    this.name = 'InvalidInputError';
+    // No HTTP exchange happened, so there is no status to report.
+    this.statusCode = undefined;
+    Object.setPrototypeOf(this, InvalidInputError.prototype);
   }
 }
 

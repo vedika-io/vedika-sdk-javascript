@@ -32,11 +32,11 @@
 
     <!-- Fonts & Styles -->
     <link rel="stylesheet" href="/css/tailwind.min.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" integrity="sha512-vswe+cgvic/XBoF1OcM/TeJ2FW0OofqAVdCZiEYkd6dwGXthvkSFWOoGGJgS2CW70VK5dQM5Oh+7ne47s74VTg==" crossorigin="anonymous">
     <link rel="stylesheet" href="/docs/css/docs.css">
 <meta name="ai-training-opt-out" content="false">
-<meta name="ai-summary" content="SDK Authentication: Learn how to securely authenticate with Vedika API using API keys. Best practices for key management and security. Part of Vedika API (vedika.io) — 1,138 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
+<meta name="ai-summary" content="SDK Authentication: Learn how to securely authenticate with Vedika API using API keys. Best practices for key management and security. Part of Vedika API (vedika.io) — 1,143 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
 <link rel="alternate" hreflang="x-default" href="https://vedika.io/docs/sdk/authentication">
 <link rel="alternate" hreflang="en" href="https://vedika.io/docs/sdk/authentication">
 <meta name="twitter:card" content="summary_large_image">
@@ -79,9 +79,10 @@ document.documentElement.setAttribute('data-vkc-theme','dark');return;}e=e.paren
   <label class="vkc-nav__burger" for="vkc-menu" aria-label="Menu"><span></span></label>
   <ul class="vkc-nav__links">
     <li><a href="/docs">Docs</a></li>
+    <li><a href="/developers/models/catalog">AI Models</a></li>
     <li><a href="/pricing">Pricing</a></li>
     <li><a href="/reports">Reports</a></li>
-    <li><a href="/benchmarks">Benchmarks</a></li>
+    <li><a href="/plugins">Plugins</a></li>
     <li><a href="/playground">Playground</a></li>
     <li><a href="/blog">Blog</a></li>
   </ul>
@@ -366,99 +367,198 @@ try {
 
     <!-- Footer -->
 
-    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
-    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js"></script>
-    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" integrity="sha512-7Z9J3l1+EYfeaPKcGXu3MS/7T+w19WtKQY/n+xzmw4hZhJ9tyYmcUS+4QqAlzhicE5LAfMQSF3iFTK9bQdTxXg==" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js" integrity="sha512-jwrwRWZWW9J6bjmBOJxPcbRvEBSQeY4Ad0NEXSfP0vwYi/Yu9x5VhDBl3wz6Pnxs8Rx/t1P8r9/OHCRciHcT7Q==" crossorigin="anonymous"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js" integrity="sha512-whYhDwtTmlC/NpZlCr6PSsAaLOrfjVg/iXAnC4H/dtiHawpShhT2SlIMbpIhT/IL/NrpdMm+Hq2C13+VKpHTYw==" crossorigin="anonymous"></script>
     <!-- Analytics Helper (Error Handling) -->
     <script src="/js/analytics-helper.js" defer></script>
     <!-- Production Logger -->
 <script src="/js/conversion-optimizer.js?v=3" defer></script>
     <script src="/js/vedika-support-widget.js" defer></script>
 <!-- VK-CHROME-FOOTER:START -->
-<!-- Every link, address and legal line below is copied from the footer
-     production already serves. The first version of this footer carried five
-     links per column and dropped the legal entity, the registered address, the
-     support hours and the phone number. The live-overwrite guard caught it
-     before publish, on security.html and forty pages like it. Nothing here is
-     invented; when this changes, change it in the shared chrome partial and
-     re-run the chrome pass rather than editing pages one at a time. -->
-<footer class="vkc-foot">
-  <div class="vkc-foot__grid">
-    <div>
-      <a class="vkc-foot__brand" href="/"><img src="/assets/logos/vedika-badge-64.png" alt="" width="28" height="28"><b>Vedika</b></a>
-      <p class="vkc-foot__note">Purpose-built AI for astrology applications</p>
-      <p class="vkc-foot__note">Reach us at <a href="mailto:support@vedika.io">support@vedika.io</a><br>
-      Call <a href="tel:+917083408408">+91-7083408408</a> (Mon&ndash;Sat, 10&nbsp;AM&nbsp;&ndash;&nbsp;7&nbsp;PM IST) &middot; Email <a href="mailto:support@vedika.io">support@vedika.io</a></p>
+<link rel="stylesheet" href="/css/vk-foot.css?v=20261205c">
+<script>/* Theme probe for pages that carry the footer without the header fence: read the ground the footer sits
+on and mark <html> dark, exactly as the header's ground probe does. A page the header already marked keeps it. */
+(function(){try{var d=document.documentElement;if(d.hasAttribute('data-vkc-theme'))return;
+var e=document.currentScript&&document.currentScript.parentElement,n=8,c,m;while(e&&n--){c=getComputedStyle(e).backgroundColor;
+m=c&&c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<90)d.setAttribute('data-vkc-theme','dark');return;}e=e.parentElement;}}catch(_){}})();</script>
+<footer class="vkf">
+  <div class="vkf__sky" aria-hidden="true"><canvas></canvas></div>
+  <div class="vkf__grid">
+    <div class="vkf__brand">
+      <a class="vkf__logo" href="/"><img src="/assets/logos/vedika-badge-64.png" alt="" width="28" height="28"><b>Vedika</b></a>
+      <p class="vkf__tag" data-i18n="footer.about">Purpose-built AI for astrology applications</p>
+      <p class="vkf__contact">Reach us at <a href="mailto:support@vedika.io">support@vedika.io</a></p>
+      <p class="vkf__contact">Call <a href="tel:+917083408408">+91-7083408408</a> (Mon&ndash;Sat, 10&nbsp;AM&nbsp;&ndash;&nbsp;7&nbsp;PM IST)</p>
+      <div class="vkf__news"></div>
     </div>
-    <div>
-      <h4>Product</h4>
+    <details class="vkf__col vkf__col--apis" open>
+      <summary>APIs</summary>
+      <ul>
+        <li><a href="/astrology-api">Astrology API</a></li>
+        <li><a href="/horoscope-api">Horoscope API</a></li>
+        <li><a href="/kundali-api">Kundali API</a></li>
+        <li><a href="/panchang-api">Panchang API</a></li>
+        <li><a href="/numerology-api">Numerology API</a></li>
+        <li><a href="/dasha-api">Dasha API</a></li>
+        <li><a href="/muhurta-api">Muhurta API</a></li>
+        <li><a href="/synastry-api">Synastry API</a></li>
+        <li><a href="/tarot-api">Tarot API</a></li>
+        <li><a href="/vastu-api">Vastu API</a></li>
+        <li><a href="/kp-astrology-api">KP Astrology API</a></li>
+        <li><a href="/jaimini-api">Jaimini API</a></li>
+        <li><a href="/lalkitab-api">Lal Kitab API</a></li>
+        <li><a href="/human-design-api">Human Design API</a></li>
+        <li><a href="/iching-api">I Ching API</a></li>
+        <li><a href="/divination-api">Divination API</a></li>
+        <li><a href="/spiritual-api">Spiritual API</a></li>
+        <li><a href="/crystals-api">Crystals API</a></li>
+        <li><a href="/chinese-astrology-api">Chinese Astrology API</a></li>
+        <li><a href="/health-astrology-api">Health Astrology API</a></li>
+      </ul>
+    </details>
+    <details class="vkf__col vkf__col--developers" open>
+      <summary>Developers</summary>
       <ul>
         <li><a href="/quickstart">Quickstart</a></li>
-        <li><a href="/docs">Documentation</a></li>
+        <li><a href="/docs" data-i18n="footer.documentation">Documentation</a></li>
+        <li><a href="/docs-quick">Quick Docs</a></li>
         <li><a href="/api-explorer">API Explorer</a></li>
+        <li><a href="/api-reference" data-i18n="footer.api_reference">API Reference</a></li>
         <li><a href="/sdks">SDKs</a></li>
         <li><a href="/mcp">MCP Server</a></li>
         <li><a href="/webhooks">Webhooks</a></li>
+        <li><a href="/sandbox">Sandbox</a></li>
+        <li><a href="/vedika-api.postman_collection.json">Postman Collection</a></li>
+        <li><a href="/playground">Playground</a></li>
+        <li><a href="/enterprise-playground">Enterprise Playground</a></li>
+        <li><a href="/pricing" data-i18n="footer.pricing">Pricing</a></li>
+      </ul>
+    </details>
+    <details class="vkf__col vkf__col--tools" open>
+      <summary>Tools and integrations</summary>
+      <ul>
+        <li><a href="/reports">Reports</a></li>
+        <li><a href="/pdf-reports">PDF Reports</a></li>
+        <li><a href="/voice">Voice API</a></li>
+        <li><a href="/multilingual-api-support">Multilingual Support</a></li>
+        <li><a href="/daily-content-api">Daily Content API</a></li>
+        <li><a href="/birth-chart-calculator-api">Birth Chart Calculator</a></li>
+        <li><a href="/free-kundali-matching-api">Kundali Matching</a></li>
+        <li><a href="/matrimony-api">Matrimony API</a></li>
+        <li><a href="/kundali-software-api">Kundali Software API</a></li>
+        <li><a href="/ai-astrology-api">AI Astrology API</a></li>
+        <li><a href="/ai-astrology-chatbot-api">AI Chatbot API</a></li>
+        <li><a href="/free-astrology-api">Free Astrology API</a></li>
+        <li><a href="/daily-horoscope-api-free">Free Daily Horoscope</a></li>
         <li><a href="/astrology-api-for-apps">API for Apps</a></li>
         <li><a href="/app-development">App Development</a></li>
-        <li><a href="/pricing">Pricing</a></li>
-        <li><a href="/api-reference">API Reference</a></li>
-        <li><a href="/reports">Reports</a></li>
-        <li><a href="/sandbox">Sandbox</a></li>
+        <li><a href="/vastu-pilot">Vastu Pilot</a></li>
       </ul>
-    </div>
-    <div>
-      <h4>Resources</h4>
+    </details>
+    <details class="vkf__col vkf__col--guides" open>
+      <summary>Guides and comparisons</summary>
+      <ul>
+        <li><a href="/guides">Guides</a></li>
+        <li><a href="/compare">Compare</a></li>
+        <li><a href="/complete-guide-astrology-api">Complete API Guide</a></li>
+        <li><a href="/how-to-build-astrology-app">Build an Astrology App</a></li>
+        <li><a href="/build-astrology-app-tutorial">App Tutorial</a></li>
+        <li><a href="/vedic-astrology-calculations-guide">Vedic Calculations</a></li>
+        <li><a href="/vastu-api-guide">Vastu API Guide</a></li>
+        <li><a href="/vastu-plan-tracer">Vastu Plan Tracer</a></li>
+        <li><a href="/jyotish-api-endpoints">Jyotish Endpoints</a></li>
+        <li><a href="/kundali-api-documentation">Kundali API Docs</a></li>
+        <li><a href="/numerology-api-integration">Numerology Integration</a></li>
+        <li><a href="/panchang-api-for-developers">Panchang for Developers</a></li>
+        <li><a href="/best-astrology-api-comparison">API Comparison</a></li>
+        <li><a href="/astrology-api-pricing-comparison">Pricing Comparison</a></li>
+        <li><a href="/swiss-ephemeris-vs-prokerala">Ephemeris Comparison</a></li>
+        <li><a href="/vedika-vs-harness">Vedika vs harness</a></li>
+        <li><a href="/anti-hallucination-astrology-ai">Anti-hallucination AI</a></li>
+        <li><a href="/vedic-astrology-api-india">Vedic API India</a></li>
+        <li><a href="/blog/top-astrology-apis-ranked-2026">Astrology APIs Compared, 2026</a></li>
+      </ul>
+    </details>
+    <details class="vkf__col vkf__col--resources" open>
+      <summary>Resources</summary>
       <ul>
         <li><a href="/case-studies">Case Studies</a></li>
-        <li><a href="/matrimony-api">Matrimony API</a></li>
         <li><a href="/roadmap">Roadmap</a></li>
-        <li><a href="/changelog">Changelog</a></li>
-        <li><a href="/status">Status</a></li>
-        <li><a href="/support">Support</a></li>
-        <li><a href="/contact">Contact Us</a></li>
-        <li><a href="/blog">Blog</a></li>
-        <li><a href="/benchmarks">Benchmarks</a></li>
+        <li><a href="/changelog" data-i18n="footer.changelog">Changelog</a></li>
+        <li><a href="/status" data-i18n="footer.status">Status</a></li>
+        <li><a href="/blog" data-i18n="footer.blog">Blog</a></li>
+        <li><a href="/benchmarks">Ephemeris benchmarks</a></li>
+        <li><a href="/bench">Bench</a></li>
         <li><a href="/research">Research</a></li>
-        <li><a href="/compare">Compare</a></li>
-        <li><a href="/guides">Guides</a></li>
         <li><a href="/faq">FAQ</a></li>
+        <li><a href="/support" data-i18n="footer.support">Support</a></li>
+        <li><a href="/contact" data-i18n="footer.contact">Contact Us</a></li>
+        <li><a href="/#effects">Effects</a></li>
+        <li><a href="/#how">How it works</a></li>
+        <li><a href="/hi/">हिन्दी</a></li>
+        <li><a href="/ta/">தமிழ்</a></li>
       </ul>
-    </div>
-    <div>
-      <h4>Company</h4>
+    </details>
+    <details class="vkf__col vkf__col--company" open>
+      <summary>Company</summary>
       <ul>
         <li><a href="/about">About</a></li>
         <li><a href="/about#team">Team</a></li>
         <li><a href="/enterprise">Enterprise</a></li>
+        <li><a href="/enterprise/flow">Enterprise flow</a></li>
+        <li><a href="mailto:enterprise@vedika.io">Enterprise sales</a></li>
         <li><a href="/partners">Partners</a></li>
         <li><a href="/security">Security</a></li>
+        <li><a href="/trust">Trust Centre</a></li>
         <li><a href="/sla">SLA</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+      </ul>
+    </details>
+    <details class="vkf__col vkf__col--legal" open>
+      <summary>Legal</summary>
+      <ul>
         <li><a href="/privacy">Privacy</a></li>
         <li><a href="/terms">Terms</a></li>
         <li><a href="/refund">Refund Policy</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="mailto:enterprise@vedika.io">Enterprise sales</a></li>
+        <li><a href="/shipping">Shipping and Exchange</a></li>
+        <li><a href="/legal/attributions">Attributions</a></li>
+        <li><a href="/oem-reseller-terms">OEM &amp; Reseller Terms</a></li>
+        <li><a href="/vastu-sla">Vastu SLA</a></li>
+      </ul>
+    </details>
+    <div class="vkf__col vkf__col--social">
+      <p class="vkf__head">Social</p>
+      <ul>
+        <li><a href="https://x.com/VedikaAPI" rel="noopener" aria-label="X">X</a></li>
+        <li><a href="https://www.linkedin.com/company/vedika-api/" rel="noopener" aria-label="LinkedIn">LinkedIn</a></li>
+        <li><a href="https://www.youtube.com/@VedikaAPI" rel="noopener" aria-label="YouTube">YouTube</a></li>
+        <li><a href="https://www.instagram.com/vedika.api" rel="noopener" aria-label="Instagram">Instagram</a></li>
+        <li><a href="https://www.threads.com/@vedika.api" rel="noopener" aria-label="Threads">Threads</a></li>
+        <li><a href="https://www.facebook.com/share/1F8hD53g2L/" rel="noopener" aria-label="Facebook">Facebook</a></li>
+        <li><a href="https://www.postman.com/vedikaai/workspace/intelligence-platform/collection/50475884-27902efa-15c1-4d70-8dd3-72e874cc9be0" rel="noopener">Postman</a></li>
+        <li><a href="https://github.com/vedika-io" rel="noopener">GitHub</a></li>
       </ul>
     </div>
   </div>
-  <div class="vkc-foot__social">
-    <a href="https://x.com/VedikaAPI" rel="noopener" aria-label="X">X</a>
-    <a href="https://www.linkedin.com/company/vedika-api/" rel="noopener" aria-label="LinkedIn">LinkedIn</a>
-    <a href="https://www.youtube.com/@VedikaAPI" rel="noopener" aria-label="YouTube">YouTube</a>
-    <a href="https://www.instagram.com/vedika.api" rel="noopener" aria-label="Instagram">Instagram</a>
-    <a href="https://www.threads.com/@vedika.api" rel="noopener" aria-label="Threads">Threads</a>
-    <a href="https://www.facebook.com/share/1F8hD53g2L/" rel="noopener" aria-label="Facebook">Facebook</a>
-    <a href="https://www.postman.com/vedikaai/workspace/intelligence-platform/collection/50475884-27902efa-15c1-4d70-8dd3-72e874cc9be0" rel="noopener">Postman</a>
+  <div class="vkf__base">
+    <span>&copy; 2026 Vedika Intelligence. All rights reserved. | Computed context | Published pricing | Built for astrology products | Program marks belong to their owners</span>
   </div>
-  <div class="vkc-foot__base">
-    <span>&copy; 2026 Vedika Intelligence. All rights reserved. | Computed context | Published pricing | Built for astrology products</span>
-  </div>
-  <div class="vkc-foot__base vkc-foot__legal">
+  <div class="vkf__base vkf__legal">
     <span>Operated by XALEN Technology Private Limited &middot; Pune, Maharashtra, India &middot; <a href="mailto:support@vedika.io">support@vedika.io</a></span>
-    <a href="https://www.linkedin.com/in/abhishek-raj-vedika" rel="noopener">Made by Abhishek Raj</a>
+    <a href="https://www.linkedin.com/in/abhishek-r-4b5534247/" rel="noopener">Made by Abhishek Raj</a>
   </div>
 </footer>
+<script type="module" src="/js/vk-newsletter.mjs?v=20261205a"></script>
+<script type="module">/* The night-sky band at the top of the footer is drawn by this module. Its code is fetched only once the footer is within reach of the screen, so a page that never scrolls that far, and an app shell where the footer is hidden, never load it. */
+const f=document.querySelector('footer.vkf');f&&window.IntersectionObserver&&new IntersectionObserver((e,o)=>{e[0].isIntersecting&&(o.disconnect(),import('/js/vk-foot-art.js?v=20261205c').then(m=>m.init(f)).catch(()=>{}))},{rootMargin:'320px 0px'}).observe(f);</script>
+<script>/* Narrow footers (a phone, or the 600px column of a docs page) start with the link columns closed; wider ones keep them open and the headings are plain (not tab stops there). The 600px matches the container step in css/vk-foot.css. */
+(function(){var f=document.querySelector('footer.vkf'),c=document.querySelectorAll('footer.vkf details.vkf__col'),n;if(!f)return;
+function w(){var s=getComputedStyle(f);return f.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)<600}
+function u(){var x=w();if(x===n)return;n=x;for(var i=0;i<c.length;i++){c[i].open=!x;c[i].firstElementChild.tabIndex=x?0:-1}}
+for(var i=0;i<c.length;i++)c[i].firstElementChild.addEventListener('click',function(e){if(!n)e.preventDefault()});
+u();window.ResizeObserver?new ResizeObserver(u).observe(f):addEventListener('resize',u)})();</script>
 <!-- VK-CHROME-FOOTER:END -->
 </body>
 </html>

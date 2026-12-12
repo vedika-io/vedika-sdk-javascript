@@ -7,9 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-11-24
+
+### Security
+- The `axios` floor moves from `^1.16.0` to `^1.21.1`. Older 1.x releases carry published advisories (proxy bypass, HTTP/2 denial of service, prototype pollution); consumers on an old lockfile pick up the fix on their next install.
+
+### Changed
+- Mistakes the SDK finds before sending (a missing photo, a bad argument) now throw `InvalidInputError`, still a `ValidationError`, with code `INVALID_INPUT`, `raisedBeforeSend` set to true, and `statusCode` undefined. They carried status 422 before, but nothing was sent to the server. Check `error.code` instead of the status.
+- `PalmErrorCode.INVALID_BIRTH_DETAILS` is the code the server sends for bad birth details; `BIRTH_DETAILS_INVALID` stays as a deprecated alias with the same value.
+- The palm result types declare `__envelope` (the raw response envelope and billing), so strict TypeScript compiles.
+
+### Added
+- `images` on a question (`askQuestion`, `streamQuestion`, `askQuestionStream`): up to 5 photos as bytes, `{ base64 }`, a data URI or an https URL, with `speed: 'pro-ultra'`. `encodeQuestionImage()`, `ImageInputErrorCode` and `MAX_QUESTION_IMAGES` are exported.
+- Answer streams now work outside Node: in a browser through `fetch`, and in React Native, where the whole answer arrives at once. `finalAnswer()` takes an optional per-event callback.
+- `streamQuestion()` opens the answer stream as typed, named events (`started`, `stage_completed`, `progress`, `clause`, `ask_user`, `completed`, `billing_completed`, `billing_error`, `data_sources`, `error`; anything else is `unknown`, never an error), with `requestId` and `rateLimit` from the response headers, `conversationId` once `completed` arrives, and `finalAnswer()` to read it to the end. `askQuestionStream()` and `streamQuestion()` take `conversationId` and `{ signal }` (an `AbortSignal` that really stops the request).
+- `ask_user`: the model's question to the user arrives as a typed `AskUser` (`AskQuestion`, `AskOption`). `replyToAskUser(picks, { conversationId, birthDetails })` sends the pick as the next question on the same conversation.
+- Every `VedikaAPIError` carries `requestId` and `rateLimit` when the server answered.
+- A stream that closes without a `completed` event makes `finalAnswer()` throw a `NetworkError` (the answer is not complete and the call may have been charged; the text so far is on `error.partialAnswer`). Cancelling with the `signal`, before or during the answer, throws a clean `NetworkError` that holds no request, headers or body.
+- A shared wire fixture (`tests/fixtures/ask-user-stream.sse`) read by the JavaScript and Python tests, and an "Upgrading from 3.x to 4.x" section in the README.
+- `createVoiceCall()` makes a live voice call link (`url`, `token`, `room`, `expiresAt`, `tier`), with the `VoiceCallOptions` and `VoiceCallLink` types. `VoiceQuery` takes `persona`, sent by `askVoice()` as `x-vedika-voice-persona`.
+
+## [4.0.0] - 2026-11-10
+
+### Changed
+- **Breaking:** the minimum supported Node.js is now 22 (`engines.node` is `>=22.0.0`); Node.js 14 to 20 are end-of-life. CI tests the SDK on Node.js 22 and 24 and checks that `npm pack` installs on 22 and is refused on 18.
+
+## [3.3.1] - 2026-11-10
+
 ### Fixed
-- `vastuJobResultItems` rejects repeated pagination cursors with `ValidationError` before a duplicate request; empty pages with new cursors continue normally.
-- Streamed answers now yield complete SSE event data across arbitrary network chunks. Preserve UTF-8 text, handle LF/CRLF/CR, optional spaces, multiline and empty data, and discard incomplete events at EOF. Streaming requests remain non-retrying.
+- Streamed answers yield complete SSE event data across network chunks, preserving UTF-8 text and line endings. Multiline and empty data are handled correctly; incomplete events at EOF are discarded.
+- `vastuJobResultItems` rejects repeated pagination cursors with `ValidationError` before a duplicate request, including longer cycles; empty pages with new cursors continue normally.
+
+## [3.3.0] - 2026-11-03
+
+### Added
+- Palm reading, on `client.palmistry`: `read` (one photo, or two photos for both hands, with optional `overlay`), `ask` (follow-up question about a stored reading, in English, Hindi or Hinglish, with `history`), `compatibility`, `withChart`, `reportPdf`, `reportPdfBytes` (the PDF as bytes) and `deleteReading` (free).
+- Photos can be passed as a `Buffer` or `Uint8Array`, an `ArrayBuffer`, a file path (Node), a `data:` URI or `{ base64 }`; the SDK does the base64 encoding. `encodePalmImage` and `decodePalmPdf` are exported.
+- Typed requests and responses (`PalmReadRequest`, `PalmReading`, `PalmAnswer`, `PalmCompatibility`, `PalmWithChart`, `PalmReportPdf`, `PalmDeleteResult` and the rest), `PalmErrorCode` and `palmRetakeTips(error)` for the tips that come with a photo that cannot be read.
+- Palm calls wait up to 180 seconds by default (or your client `timeout`, if longer); pass `{ timeout }` to change it for one call. Other methods keep their 60 second default.
+- The paid palm calls carry a retry key, made for you or passed as `{ idempotencyKey }`, and are retried after a dropped connection or a 5xx under that one key, so a resend is not charged twice. `deleteReading` is never resent automatically.
+- Example: `examples/palmistry.js`.
+- `PalmErrorCode` lists every code the palm routes send, including `SANDBOX_KEY_SCOPE` (a sandbox key on a live palm route), `PALM_ASK_UNAVAILABLE`, `ANSWER_CHECK_UNAVAILABLE`, `PALM_READING_INCOMPLETE`, `PALM_COMPARISON_NOT_POSSIBLE`, `CHART_UNAVAILABLE` and the PDF report codes (`NAME_INVALID`, `BRANDING_*`, `BIRTH_DETAILS_INVALID`).
+- The README and the palm example show how to try palm free in the sandbox with `client.request`, because the typed methods call the live routes.
+
+### Fixed
+- `encodePalmImage` takes a long base64 string passed as plain text for the photo itself, not for a file path, and its error for an unreadable path no longer repeats the text it was given, so a photo cannot end up in a log through a `ValidationError` message.
 
 ## [3.2.2] - 2026-10-29
 
@@ -475,7 +517,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## Version History
+# Version History
 
 ### Version Numbering
 

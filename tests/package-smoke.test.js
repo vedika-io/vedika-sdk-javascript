@@ -14,9 +14,9 @@ describe('published package', () => {
   test('loads with a patched Axios 1.x release', () => {
     const [major, minor] = axiosPackage.version.split('.').map(Number);
 
-    expect(packageJson.dependencies.axios).toBe('^1.16.0');
+    expect(packageJson.dependencies.axios).toBe('^1.21.1');
     expect(major).toBe(1);
-    expect(minor).toBeGreaterThanOrEqual(16);
+    expect(minor).toBeGreaterThanOrEqual(21);
     expect(typeof sdk.VedikaClient).toBe('function');
   });
 });

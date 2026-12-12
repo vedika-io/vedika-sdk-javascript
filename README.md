@@ -6,6 +6,10 @@ Official JavaScript/Node.js SDK for the Vedika Astrology API - structured calcul
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node Version](https://img.shields.io/node/v/@vedika-io/sdk.svg)](https://www.npmjs.com/package/@vedika-io/sdk)
 
+## Supported versions
+
+Node.js 22 and later (tested on Node.js 22 and 24). Node.js 20 and older are end-of-life and not supported from 4.0; stay on 3.x if you cannot upgrade yet.
+
 ## Capabilities
 
 The SDK provides access to these Vedika capabilities:
@@ -371,9 +375,9 @@ const career = await client.career.analysis(birthInfo);
 console.log(`Best fields: ${career.suitableFields.join(', ')}`);
 ```
 
-### 🏠 Vastu Shastra (98 operation paths)
+### 🏠 Vastu Shastra (148 operations)
 
-Vastu takes a building: a plot polygon, room list, and compass zone. All 98 operation paths use `/v2/astrology/vastu/`. `vastuOperation()` and the typed named helpers return the full `{success, data, billing?, meta?}` response. Generic helpers such as `vastu()` and `vastuScore()` return the data payload.
+Vastu takes a building: a plot polygon, room list, and compass zone. All 148 operations use `/v2/astrology/vastu/`. `vastuOperation()` and the typed named helpers return the full `{success, data, billing?, meta?}` response. Generic helpers such as `vastu()` and `vastuScore()` return the data payload.
 
 ```typescript
 const rooms = [
@@ -448,6 +452,55 @@ The named helpers (`vastuListingAssessment`, `vastuScore`, `vastuAudit`, `vastuR
 
 Each batch item uses the existing assessment price; there is no batch fee. Inspect every item status even when the batch succeeds. Scores are versioned conventions. Compare the same scoring version and equivalent room coverage. Detailed audits report missing input and do not certify physical survey completeness.
 
+### 🖐️ Palm Reading
+
+Read a palm photo, ask follow-up questions about the stored reading, compare two readings, set a reading beside the birth chart, download a PDF report and delete the reading. A photo is read once; every other call uses the `readingId` it returns, so the photo is never sent again. Readings are kept for 30 days.
+
+```javascript
+const reading = await client.palmistry.read({ image: './palm.jpg', hand: 'right' });
+console.log(reading.readingId, reading.summary);
+
+// Both hands: one photo each
+await client.palmistry.read({
+  images: [{ image: './left.jpg', hand: 'left' }, { image: './right.jpg', hand: 'right' }],
+  dominantHand: 'right',
+});
+
+// Follow-up question in English ('en'), Hindi ('hi') or Hinglish ('hinglish' or 'hi-Latn')
+const answer = await client.palmistry.ask({
+  readingId: reading.readingId,
+  question: 'Meri career line kaisi hai?',
+  language: 'hinglish',
+});
+
+await client.palmistry.compatibility({ readingIdA, readingIdB, nameA: 'Asha', nameB: 'Ravi' });
+await client.palmistry.withChart({ readingId, datetime: '1990-05-15T10:30:00', latitude: 28.6139, longitude: 77.209, timezone: '+05:30' });
+
+const pdf = await client.palmistry.reportPdfBytes({ readingId, name: 'Asha' }); // a Buffer in Node
+require('fs').writeFileSync('palm-report.pdf', pdf);
+
+await client.palmistry.deleteReading(readingId); // free
+```
+
+- **Photos**: pass a `Buffer` or `Uint8Array`, an `ArrayBuffer`, a file path (Node), a `data:` URI or `{ base64 }`. JPEG, PNG, WebP and GIF up to 5 MB each. The SDK does the base64 encoding.
+- **Timeout**: palm calls are slow, so they wait up to 180 seconds by default (or your client `timeout`, if that is longer). Pass `{ timeout: ms }` as the last argument to change it for one call.
+- **Retries**: the paid palm calls carry a retry key (made for you, or pass `{ idempotencyKey }`), so a resend after a dropped connection or a 5xx is never charged twice. `deleteReading` is not resent automatically.
+- **Errors**: a photo that is not a palm, or too unclear, is a `ValidationError` (422, not charged) with code `PALM_NOT_DETECTED` or `PALM_IMAGE_UNCLEAR`; `palmRetakeTips(error)` gives tips for a better photo. A bad language is a 400 `INVALID_LANG_PARAM`, an oversized request a 413 `PAYLOAD_TOO_LARGE`, an unknown, expired or foreign id a 404 `PALM_READING_NOT_FOUND` (all `VedikaAPIError` with `statusCode` and `code`; the codes are in `PalmErrorCode`). A 429 is a `RateLimitError`.
+- **Billing**: the charge is on the response envelope, `reading.__envelope.billing`.
+- **Test free in the sandbox**: the typed methods call the live routes and need a live key; a `vk_sandbox_` key gets `403 SANDBOX_KEY_SCOPE` from them. To try palm without a charge, send the same bodies to the sandbox routes (`/sandbox/v2/palmistry/ai-reading`, `ask`, `compatibility`, `with-chart`, `report-pdf` and `delete-reading`) with `client.request`. They return sample readings and charge nothing:
+
+```javascript
+const { VedikaClient, encodePalmImage } = require('@vedika-io/sdk');
+
+const sandbox = new VedikaClient({ apiKey: process.env.VEDIKA_SANDBOX_KEY }); // a vk_sandbox_ key
+const sample = await sandbox.request('POST', '/sandbox/v2/palmistry/ai-reading', {
+  body: { image: encodePalmImage('./palm.jpg') },
+});
+const answer = await sandbox.request('POST', '/sandbox/v2/palmistry/ask', {
+  body: { readingId: sample.data.readingId, question: 'Meri career line kaisi hai?', language: 'hinglish' },
+});
+```
+
 ## 🌍 Multi-Language Support
 
 Set the response language using the codes below. Availability varies by operation, delivery tier and plan; confirm your route in the [API reference](https://vedika.io/api-reference).
@@ -497,12 +550,28 @@ const voice = await client.askVoice({
   language: 'hi'
 });
 
-if (voice.isAudio) {
+if (voice.kind === 'binary') {
   // voice.audio contains the audio response bytes.
 } else {
   console.log(voice.json?.response);
 }
 ```
+
+### Live voice call links
+
+`createVoiceCall()` makes a live voice call link. Call it from your backend with your API key and
+pass the returned `url` and `token` to your web or mobile app, which joins the call's room with
+them; the person in the room then talks to Vedika by voice until the link expires. Every option
+is optional. Making a link is free, each spoken turn is billed like a voice question, and a key
+may hold 3 live links at once (a fourth is refused with 429 `VOICE_CALL_LIMIT`).
+
+```javascript
+const link = await client.createVoiceCall({ language: 'hi', ttlSeconds: 600 });
+// link.url, link.token, link.room, link.expiresAt, link.tier
+// The token is a credential: do not log it.
+```
+
+`askVoice()` takes `persona` to pick the voice of a spoken answer.
 
 ### Speed Modes
 
@@ -649,8 +718,58 @@ for await (const chunk of client.askQuestionStream({
   process.stdout.write(chunk);
 }
 
-// Events: 'started', 'progress', 'stage_completed', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
+// Events: 'started', 'progress', 'stage_completed', 'clause', 'ask_user', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
 ```
+
+#### Typed events, the final answer and cancelling
+
+`streamQuestion` opens the same stream and hands you named, parsed events. An
+event the SDK does not know arrives as `type: 'unknown'`, never as an error.
+
+```javascript
+const controller = new AbortController();
+const stream = await client.streamQuestion(
+  { question: 'What are my career prospects?', birthDetails: birthInfo },
+  { signal: controller.signal }   // abort() stops the request and closes the stream
+);
+console.log(stream.requestId, stream.rateLimit); // x-request-id and x-ratelimit-* of this call
+
+for await (const event of stream) {
+  if (event.type === 'clause') process.stdout.write(event.data.text);
+  if (event.type === 'ask_user') showCard(event.data);   // see below
+  if (event.type === 'completed') console.log(event.data.conversationId);
+}
+```
+
+Read it to the end in one call with `stream.finalAnswer()`, which returns
+`{ answer, conversationId, askUser, billing, requestId }` and throws a
+`VedikaAPIError` (with `code` and `requestId`) if the server sent an `error`
+event. Pass `conversationId` in the query to continue a conversation; both
+`askQuestionStream` and `streamQuestion` accept it and `signal`.
+
+#### When the model asks you a question (`ask_user`)
+
+In agent mode the model may ask the person a question instead of guessing. The
+`ask_user` event carries 1 to 4 questions, each with 2 to 4 options (`label` up
+to 40 characters, optional `description`, `recommended` and `preview`). Show
+them, then send the pick as the next question on the same conversation; the
+server keeps no pending state. A client that ignores the event still sees the
+questions as plain lines at the end of `completed.response`.
+
+```javascript
+const first = await (await client.streamQuestion({ question, birthDetails })).finalAnswer();
+if (first.askUser) {
+  const pick = await showCardAndWait(first.askUser);        // a label from the options, or the user's own words
+  const next = await client.replyToAskUser(pick, {
+    birthDetails,
+    conversationId: first.conversationId,
+  });
+  console.log((await next.finalAnswer()).answer);
+}
+```
+
+Every failed call now carries `error.requestId` and `error.rateLimit` (from the
+`x-request-id` and `x-ratelimit-*` headers) when the server answered.
 
 ### Batch Processing
 
@@ -719,6 +838,14 @@ const kundli = await client.request('POST', '/v2/astrology/kundli', {
   body: { datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6139, longitude: 77.2090 },
 });
 ```
+
+## Upgrading from 3.x to 4.x
+
+- **Node.js 22 or newer** (`engines.node` is `>=22.0.0`). Node 14 to 20 are end-of-life.
+- **`axios` `^1.21.1`**: older 1.x releases carry published advisories; a fresh install picks it up.
+- **`InvalidInputError`**: a mistake the SDK finds before sending (a missing photo, a bad argument) is now `InvalidInputError`, still a `ValidationError`, with code `INVALID_INPUT` and no `statusCode`. Check `error.code`, not a 422.
+- **Streams**: 3.3.1 fixed `askQuestionStream` dropping or splitting events across network chunks. It still yields one string per event; new code should use `streamQuestion` for named, typed events.
+- `PalmErrorCode.INVALID_BIRTH_DETAILS` is the code the server sends; `BIRTH_DETAILS_INVALID` stays as a deprecated alias.
 
 ## 💰 Pricing
 
@@ -822,8 +949,10 @@ https://github.com/vedika-io/vedika-sdk-javascript/tree/main/examples
 - `basic-chatbot.js` - Simple conversational astrology bot
 - `birth-chart.js` - Complete birth chart generation
 - `streaming.js` - Real-time streaming responses
+- `ask-user.js` - Agent mode: answer the model's question and continue the conversation
 - `vastu.js` - Vastu mandala projection, room placement, and scoring
 - `room-scan.js` - Upload a finished room scan and show the floor merge rule (a dry run unless you pass `--live`)
+- `palmistry.js` - Read a palm photo, ask in Hinglish, save the PDF report and delete the reading
 
 ## 🐛 Troubleshooting
 
@@ -905,3 +1034,17 @@ Use the SDK when your application needs structured chart data, conversational re
 **Astrology APIs with structured calculations and conversational readings.**
 
 Get started: https://vedika.io
+
+### User safety context
+
+JSON responses and SSE `completed` events may include optional `metadata.safety`:
+
+```json
+{"category":"user_crisis","source":"prior_user","imminent":false,"supportCard":"Full localized support copy"}
+```
+
+This marker describes actual current or earlier owned **user** crisis context. Model-output refusal, generic filtering, and classifier outage alone do not create it. `source` is `current_user` or `prior_user`; `imminent` is a boolean. Existing consumers may ignore this optional field.
+
+For a new ordinary question after earlier user distress, the normal answer and receipt are preserved. On a complete answer, `supportCard` contains the existing full localized support copy; show it as a separate nonblocking card alongside the answer. Do not append it to the answer, replace the answer, or infer a charge from this metadata. Current crisis and neutral follow-ups return the full free card in the primary response, with no `supportCard` duplication.
+
+JavaScript reads `response.metadata?.safety`; Python reads `response.safety` (also retained under `response.raw["metadata"]["safety"]`). SSE callers read the same object from the raw `completed` payload. A crisis card returned during conversation-store failure carries `metadata.degradedReason="conversation_memory_unavailable"`; the API does not claim the crisis counter was saved. A neutral request whose conversation authority cannot be read fails with `CONVERSATION_STORE_UNAVAILABLE` and no answer charge.

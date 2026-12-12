@@ -235,3 +235,28 @@ describe('a cut-off answer is reported in metadata', () => {
     });
   });
 });
+
+
+describe('optional grounded user crisis context', () => {
+  const safety = { category: 'user_crisis', source: 'prior_user', imminent: false, supportCard: 'Full localized support copy' };
+  const answer = { success: true, response: 'An ordinary chart interpretation.', metadata: { finishReason: 'complete', cost: { total: '0.01' }, safety } };
+  test('JSON keeps the ordinary answer, receipt and separate support card', async () => {
+    await withServer(reply(200, answer), async (client) => {
+      const result = await client.askQuestion(question);
+      expect(result.response).toBe(answer.response);
+      expect(result.metadata.safety).toEqual(safety);
+      expect(result.metadata.cost).toEqual(answer.metadata.cost);
+    });
+  });
+  test('the completed SSE frame keeps the same optional contract', async () => {
+    const sse = (call, req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end('event: completed\ndata: ' + JSON.stringify(answer) + '\n\n');
+    };
+    await withServer(sse, async (client) => {
+      const frames = [];
+      for await (const chunk of client.askQuestionStream(question)) frames.push(JSON.parse(chunk));
+      expect(frames[frames.length - 1]).toEqual(answer);
+    });
+  });
+});

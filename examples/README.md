@@ -38,11 +38,12 @@ VEDIKA_API_KEY=vk_live_...
 ### Advanced Examples
 
 - **`streaming.js`** - Real-time streaming responses
+- **`ask-user.js`** - Agent mode: answer the model's question and continue the conversation
   - Stream AI responses as they're generated
   - Better user experience
   - Best for: Interactive applications
 
-- **`vastu.js`** - Vastu Shastra building analysis (98 operations)
+- **`vastu.js`** - Vastu Shastra building analysis (148 operations)
   - 9-zone mandala projection, room placement, compliance scoring
   - Takes a plot/building, not a birth chart
   - Best for: Architecture and interior-placement analysis
@@ -50,6 +51,13 @@ VEDIKA_API_KEY=vk_live_...
 - **`room-scan.js`** - Upload a finished room scan and show the floor merge rule (a dry run unless you pass `--live`)
   - Sends a `vedika.roomCapture/1` capture; both calls are billed with `--live`
   - Best for: Scanner apps that capture rooms for Vastu analysis
+
+### Palm Reading
+
+- **`palmistry.js`** - Read a palm photo, ask in Hinglish, save the PDF report and delete the reading
+  - Takes the path of a photo; every paid call is charged once
+  - Set `VEDIKA_SANDBOX_KEY` instead of `VEDIKA_API_KEY` to run it free against the sandbox
+  - Best for: Apps that read palms and keep a follow-up conversation
 
 ## Running Examples
 
@@ -68,6 +76,9 @@ node examples/vastu.js
 
 # Room scan upload (dry run; add --live to send)
 node examples/room-scan.js
+
+# Palm reading from a photo
+node examples/palmistry.js path/to/palm.jpg right
 ```
 
 ## Get Your API Key

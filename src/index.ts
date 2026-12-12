@@ -6,6 +6,20 @@
  */
 
 export { VedikaClient } from './client';
+export type { StreamQuestionQuery, StreamRequestOptions } from './client';
+export { QuestionStream, parseStreamEvent, askUserReplyText } from './stream-events';
+export type {
+  AskOption,
+  AskQuestion,
+  AskUser,
+  CompletedEvent,
+  FinalAnswer,
+  RateLimitInfo,
+  StreamEvent,
+} from './stream-events';
+// Adds `createVoiceCall` to VedikaClient.
+import './voice-call';
+export type { VoiceCallOptions, VoiceCallLink } from './voice-call';
 export { uploadRoomCapture, mergeRoomCaptures } from './vastu-room-capture';
 export type {
   UploadRoomCaptureOptions,
@@ -53,6 +67,7 @@ export type {
   QuestionGenerationControls,
   QuestionSpeed,
   QuestionResponseMetadata,
+  UserCrisisSafety,
   QuestionFinishReason,
   QuestionDegradedReason,
   VastuReportQuestion,
@@ -140,6 +155,7 @@ export {
   InsufficientCreditsError,
   SubscriptionExpiredError,
   ValidationError,
+  InvalidInputError,
   TimeoutError,
   ServerError,
   ProUltraUnavailableError,
@@ -149,9 +165,45 @@ export {
 } from './exceptions';
 export type { VedikaErrorDetails, RateLimitDetails, InsufficientCreditsDetails, ProUltraUnavailableDetails } from './exceptions';
 export type { VedikaRequestOptions, VedikaHttpMethod } from './client';
+export { encodeQuestionImage, ImageInputErrorCode, MAX_QUESTION_IMAGES } from './question-images';
+export type { QuestionImage } from './question-images';
+export {
+  PalmErrorCode,
+  PALM_DEFAULT_TIMEOUT_MS,
+  palmRetakeTips,
+  encodePalmImage,
+  decodePalmPdf,
+} from './palmistry';
+export type {
+  PalmHand,
+  PalmImage,
+  PalmHandPhoto,
+  PalmReadRequest,
+  PalmCallOptions,
+  PalmFeature,
+  PalmReadingText,
+  PalmOverlay,
+  PalmReading,
+  PalmHistoryMessage,
+  PalmAskLanguage,
+  PalmLanguage,
+  PalmAskRequest,
+  PalmAnswer,
+  PalmCompatibilityRequest,
+  PalmCompatibility,
+  PalmCompatibilityReading,
+  PalmWithChartRequest,
+  PalmWithChart,
+  PalmReportBranding,
+  PalmReportPdfRequest,
+  PalmReportPdf,
+  PalmDeleteResult,
+  PalmEnvelope,
+  PalmBilling,
+} from './palmistry';
 
 // Package metadata
-export const VERSION = '3.2.2';
+export const VERSION = '4.0.1';
 export const AUTHOR = 'Vedika Intelligence';
 export const HOMEPAGE = 'https://vedika.io';
 
