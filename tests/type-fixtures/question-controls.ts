@@ -29,6 +29,11 @@ const report: VastuReportQuestion = { question: 'q', report: {}, speed: 'pro-ult
 const unknownSpeed: QuestionGenerationControls = { speed: 'turbo' };
 // @ts-expect-error `detail` is brief, standard or detailed.
 const unknownDetail: QuestionGenerationControls = { detail: 'long' };
+// @ts-expect-error `effort` is low, medium, high or max.
+const unknownEffort: QuestionGenerationControls = { effort: 'extreme' };
+const effortOk: QuestionGenerationControls = { speed: 'pro-ultra', effort: 'max' };
+// @ts-expect-error A Vastu report question takes no `effort`.
+const vastuEffort: VastuReportQuestion = { question: 'q', report: {}, effort: 'low' };
 // @ts-expect-error `version` is "2" or "2.5".
 const unknownVersion: QuestionGenerationControls = { version: '3' };
 // @ts-expect-error `maxTokens` is a number.

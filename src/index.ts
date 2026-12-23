@@ -9,6 +9,7 @@ export { VedikaClient } from './client';
 export type { StreamQuestionQuery, StreamRequestOptions } from './client';
 export { QuestionStream, parseStreamEvent, askUserReplyText } from './stream-events';
 export type {
+  AnswerStep,
   AskOption,
   AskQuestion,
   AskUser,
@@ -17,6 +18,13 @@ export type {
   RateLimitInfo,
   StreamEvent,
 } from './stream-events';
+export type {
+  AnswerChart,
+  AnswerTool,
+  AnswerToolCalls,
+  AnswerToolResult,
+  AnswerToolUse,
+} from './agent-tools';
 // Adds `createVoiceCall` to VedikaClient.
 import './voice-call';
 export type { VoiceCallOptions, VoiceCallLink } from './voice-call';
@@ -64,6 +72,12 @@ export type {
   PredictionQuery,
   HoroscopeQuery,
   EnhancedQuestionQuery,
+  AnswerWebSearch,
+  CountTokensQuery,
+  ModelInfo,
+  ModelList,
+  ModelPrices,
+  TokenCount,
   QuestionGenerationControls,
   QuestionSpeed,
   QuestionResponseMetadata,
@@ -203,7 +217,7 @@ export type {
 } from './palmistry';
 
 // Package metadata
-export const VERSION = '4.0.1';
+export const VERSION = '4.2.0';
 export const AUTHOR = 'Vedika Intelligence';
 export const HOMEPAGE = 'https://vedika.io';
 

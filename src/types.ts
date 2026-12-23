@@ -3,6 +3,7 @@
  * TypeScript type definitions for the Vedika Astrology API.
  */
 
+import type { AnswerToolExtras, AnswerToolFields } from './agent-tools';
 import type { QuestionImage } from './question-images';
 
 /**
@@ -42,7 +43,7 @@ export interface Citation {
 /**
  * Response from AI chatbot query
  */
-export interface QuestionResponse {
+export interface QuestionResponse extends AnswerToolExtras {
   /** Detailed astrological answer */
   answer: string;
   /** Prediction confidence score (0.0 to 1.0) */
@@ -65,6 +66,8 @@ export interface QuestionResponse {
   structuredResponse?: StructuredResponse;
   /** Present when the question was answered from a Vastu report. */
   vastuContext?: VastuReportContext;
+  /** What the web search found and cost. Present when the question set `webSearch: true`. */
+  webSearch?: AnswerWebSearch;
   /**
    * Delivery and completion details of this answer: how it ended
    * (`finishReason`, `truncated`) and whether it is a reduced answer
@@ -74,12 +77,74 @@ export interface QuestionResponse {
   metadata?: QuestionResponseMetadata;
 }
 
+/** The web pages behind an answer, and what the searches cost. */
+export interface AnswerWebSearch {
+  /** Searches that ran, 0 to 5. A failed search is not counted or charged. */
+  searches: number;
+  pagesRead: number;
+  /** Price of the searches in US dollars, already part of the charge for the answer. */
+  priceUsd: number;
+  /** `true` when the final number of searches could not be confirmed. */
+  usageUncertain: boolean;
+  /** The pages the answer cites: show them with the answer. */
+  sources: Array<{ url: string; title: string }>;
+}
+
+/** Prices in US dollars for a million tokens. A price the API does not give is absent. */
+export interface ModelPrices {
+  inputUsdPerMillion?: number;
+  cachedInputUsdPerMillion?: number;
+  /** Absent when it costs the same as fresh input. */
+  cacheWriteUsdPerMillion?: number;
+  outputUsdPerMillion?: number;
+}
+
+/** One model: what it costs and which settings it takes. */
+export interface ModelInfo extends ModelPrices {
+  id: string;
+  name: string;
+  /** The `speed` that picks it. */
+  speed: string;
+  /** `false` while it cannot answer. */
+  available: boolean;
+  /** `'retired'` when it is no longer offered. */
+  status?: string;
+  /** The prices of a whole call whose prompt is longer than `aboveTokens`. */
+  longPrompt?: ModelPrices & { aboveTokens: number };
+  /** The most one answer can have. */
+  maxOutputTokens?: number;
+  /** The limit when you leave `maxTokens` out. */
+  defaultOutputTokens?: number;
+  supports: {
+    streaming: boolean;
+    images: boolean;
+    webSearch: boolean;
+    /** The `effort` values it takes; empty when it takes none. */
+    effort: string[];
+    stop: boolean;
+    seed: boolean;
+  };
+}
+
+/** Every model, and the limits that hold for all of them. */
+export interface ModelList {
+  models: ModelInfo[];
+  limits: { questionCharacters: number; systemPromptCharacters: number; images: number };
+}
+
+/** The size of a question before it is asked. */
+export interface TokenCount {
+  inputTokens: number;
+  /** Messages of the saved conversation it would be sent with. */
+  savedChatMessages: number;
+}
+
 /**
  * Ask about a Vastu report you already hold. Pass the body returned by
  * plan/analyze, plan/report, plan/generate, audit or score endpoints (up to
  * 64 KB; drop `svg`). Birth details are not needed.
  */
-export interface VastuReportQuestion extends QuestionGenerationControls {
+export interface VastuReportQuestion extends Omit<QuestionGenerationControls, 'effort'> {
   question: string;
   /** The Vastu response to discuss. Omit on a follow-up that passes `conversationId`. */
   report?: Record<string, unknown>;
@@ -114,8 +179,8 @@ export interface VastuReportContext {
  *
  * Types the JSON body returned by
  * `/api/v1/voice` when TTS fails (binary audio unavailable).
- * The primary voice response is binary audio (`audio/wav`, or `audio/mpeg` when the
- * backup voice answered; read the Content-Type) with metadata in the
+ * The primary voice response is binary audio (`audio/wav`, or `audio/mpeg`; read the
+ * Content-Type) with metadata in the
  * `X-Vedika-Voice-Meta` base64-JSON header — see `VoiceMetaHeader`.
  */
 export interface VoiceResponse {
@@ -172,7 +237,7 @@ export interface VoiceResult {
   kind: 'binary' | 'json';
   /** Raw audio bytes (binary mode) */
   audio?: ArrayBuffer;
-  /** Content-Type (e.g. 'audio/wav'; 'audio/mpeg' when the backup voice answered) */
+  /** Content-Type of the audio ('audio/wav' or 'audio/mpeg') */
   contentType?: string;
   /** Parsed header metadata (binary mode) */
   meta?: VoiceMetaHeader;
@@ -180,14 +245,22 @@ export interface VoiceResult {
   json?: VoiceResponse;
 }
 
+/** The two voice tiers on sale. Any other string is still accepted (see {@link VoiceQuery.tier}). */
+export type VoiceTier = 'vedika-voice-turbo' | 'vedika-voice-expressive' | (string & {});
+
 /**
  * Voice query parameters (multipart upload).
  */
 export interface VoiceQuery {
   /** Audio file — supported: wav, mp3, mp4, m4a, webm, ogg (max 20 MB) */
   audio: Blob | Buffer | ArrayBuffer;
-  /** Voice tier identifier from the current API catalog. */
-  tier?: string;
+  /**
+   * Voice tier identifier from the current API catalog.
+   * Earlier tier ids (vedika-voice-lite, -standard, -premium and their older SKUs) are deprecated and still accepted; responses carry a Deprecation header.
+   * New integrations should use vedika-voice-turbo or vedika-voice-expressive.
+   * New integrations should send the tier header; calls without it get the legacy price for now.
+   */
+  tier?: VoiceTier;
   /** Birth details for chart-bound questions */
   birthDetails?: BirthDetails;
   /** Partner birth details for synastry/compat voice queries */
@@ -412,7 +485,7 @@ export interface VedikaClientOptions {
   timeout?: number;
   /** Maximum number of retries for failed requests (default: 3) */
   maxRetries?: number;
-  /** Enable prompt caching for cost savings (default: true) */
+  /** No effect; caching is automatic (default: true) */
   cacheEnabled?: boolean;
   /** Default language for responses (default: "en") */
   language?: string;
@@ -509,14 +582,14 @@ export interface QuestionResponseMetadata {
 }
 
 /**
- * Delivery tier and answer-length controls for an AI question. Each field is
+ * Delivery tier and generation controls for an AI question. Each field is
  * sent only when you set it. The API checks every control against the tier
  * before anything is billed and refuses an unsupported combination with a
  * coded 400 (for example `CONTROL_UNSUPPORTED_FOR_TIER`), so the SDK passes
  * the values through and does not second-guess them. See `QuestionErrorCode`
  * for the codes.
  */
-export interface QuestionGenerationControls {
+export interface QuestionGenerationControls extends AnswerToolFields {
   /**
    * Up to 5 photos to read with the question, such as a photo of a kundli
    * chart. Needs `speed: 'pro-ultra'`. Refusals carry an
@@ -533,11 +606,11 @@ export interface QuestionGenerationControls {
    */
   speed?: QuestionSpeed;
   /**
-   * Standard-tier engine version: `'2.5'` (default) or `'2'` (retiring).
-   * Valid only with `speed: 'standard'` (or no `speed`); a `version` with any
-   * other speed, or any other value, is a 400 `VALIDATION_ERROR` before billing.
-   * An explicit `'2.5'` is refused `stop` and `seed`; with no `version`, a
-   * request that carries one of them is served on version `'2'`.
+   * Standard accepts the legacy version labels `'2.5'` and `'2'`. Both use
+   * the same unified engine as an unversioned Standard request. An explicit
+   * `'2.5'` returns 503 `VERSION_UNAVAILABLE` if that engine is unavailable.
+   * Use `speed: 'standard'` or omit `speed`. Any other speed or version
+   * returns 400 `VALIDATION_ERROR` before billing.
    */
   version?: '2' | '2.5';
   /**
@@ -546,6 +619,16 @@ export interface QuestionGenerationControls {
    * `maxTokens` below 384 is a 400 `DETAIL_BUDGET_CONFLICT` (not on `eco`).
    */
   detail?: 'brief' | 'standard' | 'detailed';
+  /**
+   * Reasoning depth for questions: `'low'`, `'medium'`, `'high'` or `'max'`.
+   * Pro Ultra and Standard on the unified engine accept it, including
+   * Standard with `version: '2.5'`. It overrides the tier's reasoning rule
+   * while `detail` still sets answer length. Omit it to keep the tier rule.
+   * `fast` and `eco` return 400 `CONTROL_UNSUPPORTED_FOR_TIER` for a valid
+   * setting. Unknown values return 400 `INVALID_EFFORT` before billing.
+   * Higher effort can increase latency and token usage at the tier's rates.
+   */
+  effort?: 'low' | 'medium' | 'high' | 'max';
   /**
    * Output-token limit for this answer, as an integer. It runs from 1 to 4000
    * (1 to 8192 on `eco`); a whole number outside the range is clamped to it,
@@ -562,15 +645,13 @@ export interface QuestionGenerationControls {
   maxTokens?: number;
   /**
    * Stop sequence: one string, or 1 to 4 strings of 1 to 64 characters each.
-   * Taken by `fast`, `eco`, `pro-ultra` and standard speed (without `version`
-   * it is served on version `'2'`); an explicit `version: '2.5'` refuses it.
+   * All tiers accept it, including Standard with either version label.
    */
   stop?: string | string[];
   /**
-   * Integer sampling hint. Best effort: it does not guarantee identical
-   * output. Taken by `fast`, `eco` and standard speed (without `version` it
-   * is served on version `'2'`); `pro-ultra` and an explicit `version: '2.5'`
-   * refuse it with a 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
+   * Integer sampling hint for `fast` and `eco`. Identical output is not
+   * guaranteed. Standard accepts and ignores it with or without a version.
+   * `pro-ultra` returns 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
    */
   seed?: number;
 }
@@ -1951,7 +2032,7 @@ export interface VastuArCaptureMergeData {
   "floorStack": Array<Record<string, VastuJsonValue>>;
   "toleranceM": number;
   "alignmentMethod": string;
-  "pricing"?: { "attributableCostUsd": string; "markupMultiplier": 4; "computedPriceUsd": string; "settledChargeUsd": string; "settlement": string; };
+  "pricing"?: { "computedPriceUsd": string; "settledChargeUsd": string; "settlement": string; };
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
 }
 export interface VastuArDeityIconsData {
@@ -2817,7 +2898,7 @@ export interface VastuPlanImportData {
   "analysisReady": boolean;
   "source": { "method": "vector" | "ocr" | "vision"; "document": { "page": number; "pageCount": number; } | null; };
   "usage": { "inputTokens": number; "outputTokens": number; "computeMicros": number; "cpuMicros": number; "deliveryBytes": number; };
-  "pricing": { "currency": "USD"; "attributableCost": string; "modelCost": string; "computeCost": string; "markup": 4; "price": string; "unit": "image" | "selected-page"; "walletRounding": string; "computedPrice": string; "deliveryCost": string; };
+  "pricing": { "currency": "USD"; "price": string; "unit": "image" | "selected-page"; "walletRounding": string; "computedPrice": string; };
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "units"?: "m" | "drawing-units";
   "inputUnits"?: "m" | "ft" | "mm" | "in";
@@ -2915,7 +2996,7 @@ export interface VastuPlotFromSurveyData {
   "boundaryGridConvergenceDeg": Array<number>;
   "trueNorthGridBearingDeg": number;
   "maxDistanceFromOriginM": number;
-  "pricing"?: { "attributableCostUsd": string; "markupMultiplier": 4; "computedPriceUsd": string; "settledChargeUsd": string; "settlement": string; };
+  "pricing"?: { "computedPriceUsd": string; "settledChargeUsd": string; "settlement": string; };
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
 }
 export interface VastuPlotOrientationData {
@@ -4189,7 +4270,7 @@ export interface VastuOperationResult {
 /**
  * Response format type
  */
-export type ResponseFormat = 'text' | 'markdown' | 'json';
+export type ResponseFormat = 'text' | 'markdown' | 'json' | 'json_schema';
 
 /**
  * Section within a structured response
@@ -4689,9 +4770,29 @@ export interface EnhancedQuestionQuery extends QuestionQuery, QuestionGeneration
   includeRemedies?: boolean;
   /** Query category hint */
   category?: string;
-  /** Response format: 'text', 'markdown', or 'json' */
+  /** Response format: 'text', 'markdown', 'json' or 'json_schema' (with `responseSchema`) */
   responseFormat?: ResponseFormat;
+  /** The JSON Schema the answer must follow. Needed with `responseFormat: 'json_schema'`. */
+  responseSchema?: Record<string, unknown>;
+  /**
+   * `true` lets the answer search the web and read pages, such as a link in the
+   * question; the model decides on each turn whether a search helps. Each search
+   * costs USD 0.02, at most 5 for one answer. Works on `speed: 'pro-ultra'`; other
+   * speeds ignore it. The pages come back as `webSearch` on the answer, or as a
+   * `web_search` event on a stream.
+   */
+  webSearch?: boolean;
+  /**
+   * Your own instructions for the assistant (Enterprise). Leave it out to use the
+   * default saved on your key or account; an empty string skips that default.
+   */
+  systemPrompt?: string;
+  /** The answer style, instead of the one picked from the question. */
+  promptSystem?: 'vedic' | 'kp' | 'western' | 'vastu' | 'numerology' | 'faith' | 'general';
 }
+
+/** A question to count: as you would ask it. `birthDetails` may be left out. */
+export type CountTokensQuery = Omit<EnhancedQuestionQuery, 'birthDetails'> & { birthDetails?: BirthDetails };
 
 export interface VastuPlanImportDxfRequest extends VastuUsageAttribution {
   units?: VastuPlanUnits;

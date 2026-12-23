@@ -541,12 +541,14 @@ per-tier voice languages.
 `askVoice()` uploads recorded audio and returns audio or a text fallback. Check
 the current API catalog for voice tier availability, languages, access and pricing.
 
+Earlier tier ids (vedika-voice-lite, -standard, -premium and their older SKUs) are deprecated and still accepted; responses carry a Deprecation header. New integrations should use vedika-voice-turbo or vedika-voice-expressive. New integrations should send the tier header; calls without it get the legacy price for now.
+
 ```javascript
 // audioBlob is a recorded audio Blob, Buffer or ArrayBuffer.
 const voice = await client.askVoice({
   audio: audioBlob,
   birthDetails: birthInfo,
-  tier: 'vedika-voice-standard',
+  tier: 'vedika-voice-expressive',
   language: 'hi'
 });
 
@@ -595,17 +597,19 @@ const fullResp = await client.askQuestion({
 
 ### Pro Ultra and answer-length controls
 
-`speed` also accepts `'pro-ultra'`. Beside it, `askQuestion`, `askVastuReport`
-and `askQuestionStream` take these optional fields, each sent only when you set it:
+`askQuestion`, `streamQuestion` and `askQuestionStream` send these optional
+fields only when you set them. `askVastuReport` supports all the controls in
+this table except `effort`.
 
 | Field | Value |
 | --- | --- |
 | `speed` | `'standard'` (default), `'fast'`, `'eco'` or `'pro-ultra'` |
-| `version` | `'2.5'` (default) or `'2'` (retiring). Standard speed only: with any other speed it is a 400 `VALIDATION_ERROR`. |
-| `detail` | `'brief'`, `'standard'` or `'detailed'`. `'standard'` is the same as leaving it out. On Pro Ultra it also sets how much reasoning the model applies before it writes: `'brief'` the least, `'standard'` or omitted a balanced amount, `'detailed'` the most. |
+| `version` | Standard only. The legacy labels `'2.5'` and `'2'` both use the same unified engine as an unversioned Standard request. |
+| `detail` | Answer length. Choose `'brief'`, `'standard'` or `'detailed'`. Without an explicit `effort`, Pro Ultra also uses `detail` to choose reasoning depth. |
+| `effort` | Reasoning depth for questions on Pro Ultra and Standard on the unified engine, including Standard with `version: '2.5'`. Choose `'low'`, `'medium'`, `'high'` or `'max'`. Omit it to keep the tier's rule. |
 | `maxTokens` | Integer output-token limit, 1 to 4000 (1 to 8192 on `eco`). Default 2500 (2000 on `fast`, 8192 on `eco`) when you set neither `maxTokens` nor `detail`. A whole number outside the range is clamped to it. |
-| `stop` | One string, or 1 to 4 strings of 1 to 64 characters. Refused with an explicit `version: '2.5'`. |
-| `seed` | Integer sampling hint. Best effort; not a guarantee of identical output. Refused on `pro-ultra` and with an explicit `version: '2.5'`. |
+| `stop` | One string, or 1 to 4 strings of 1 to 64 characters each. All tiers accept it, including Standard with either version label. |
+| `seed` | Integer sampling hint for `'fast'` and `'eco'`. Identical output is not guaranteed. Standard accepts and ignores it with or without a version. Pro Ultra refuses it. |
 
 ```javascript
 const brief = await client.askQuestion({
@@ -617,7 +621,7 @@ const brief = await client.askQuestion({
   stop: ['END']       // one string, or up to 4
 });
 
-// Standard speed pinned to the retiring engine version
+// Standard accepts the retired version label and ignores the seed
 const legacy = await client.askQuestion({
   question: 'Full career analysis?',
   birthDetails,
@@ -627,16 +631,15 @@ const legacy = await client.askQuestion({
 });
 ```
 
-The API checks each control against the tier before anything is billed. A
-control the tier does not support (for example `seed` on Pro Ultra) is refused
-with a 400 and the code `CONTROL_UNSUPPORTED_FOR_TIER`, so you are never charged
-for it. On standard speed with no `version`, a request that carries `stop` or
-`seed` is served on version `'2'` instead of being refused. The SDK passes your
-values through and leaves those rules to the API.
+The SDK passes your values through to the API, which checks them before
+billing. Higher effort can increase response time and token usage. Tokens
+are billed at the tier's rates.
 
 | Refusal | Code | Charged |
 | --- | --- | --- |
-| A control the tier does not support (`seed` on Pro Ultra, `stop` or `seed` with an explicit `version: '2.5'`) | 400 `CONTROL_UNSUPPORTED_FOR_TIER` | No |
+| `seed` on Pro Ultra or `effort` on Fast or Eco | 400 `CONTROL_UNSUPPORTED_FOR_TIER` | No |
+| Unknown `effort` value | 400 `INVALID_EFFORT` | No |
+| Explicit `version: '2.5'` when the unified engine is unavailable | 503 `VERSION_UNAVAILABLE` | No |
 | `detail` is not `brief`, `standard` or `detailed` | 400 `INVALID_DETAIL` | No |
 | `stop` is not 1 to 4 strings of 1 to 64 characters | 400 `INVALID_STOP` | No |
 | A `stop` sequence matched before any answer text was written | 400 `STOP_MATCHED_BEFORE_ANSWER` (on a stream, an `error` event). Change or remove `stop`. | No |
@@ -645,9 +648,9 @@ values through and leaves those rules to the API.
 | Pro Ultra cannot serve right now | 503 `PRO_ULTRA_UNAVAILABLE`, raised as `ProUltraUnavailableError` | No |
 | Pro Ultra used its whole output budget before writing any text, and the request had no birth chart | 400 `OUTPUT_BUDGET_EXHAUSTED`, raised as `OutputBudgetExhaustedError` | No |
 
-`QuestionErrorCode` holds the control and tier code strings above (and
-`ECO_UNAVAILABLE` and `VERSION_UNAVAILABLE`), so you can compare `error.code`
-without typing them out. `VALIDATION_ERROR` is a general code and is not in it.
+`QuestionErrorCode` includes `CONTROL_UNSUPPORTED_FOR_TIER`, `VERSION_UNAVAILABLE`
+and `ECO_UNAVAILABLE`. For `INVALID_EFFORT` and `VALIDATION_ERROR`, compare
+`error.code` directly with the code string.
 
 ```javascript
 const { ProUltraUnavailableError, OutputBudgetExhaustedError, QuestionErrorCode, VedikaAPIError } = require('@vedika-io/sdk');
@@ -701,12 +704,56 @@ that uses even that room before any text is written is never charged: with a
 birth chart you get the response above (`budget_truncated`, with a chart-only
 answer), without one the 400 `OUTPUT_BUDGET_EXHAUSTED`.
 
+### Search the web, and your own instructions
+
+```javascript
+const answer = await client.askQuestion({
+  question: 'What time does the Kashi Vishwanath temple open today?',
+  birthDetails,
+  speed: 'pro-ultra',
+  webSearch: true
+});
+console.log(answer.answer);
+for (const page of answer.webSearch?.sources ?? []) console.log(page.title, page.url);
+console.log(answer.webSearch?.searches, answer.webSearch?.priceUsd);
+```
+
+| Field | What it does |
+| --- | --- |
+| `webSearch` | `true` lets the answer search the web and read pages. The model decides on each turn whether a search helps, so `searches` can be 0. Each search costs USD 0.02, at most 5 for one answer. Works on Pro Ultra; the other speeds ignore it. |
+| `systemPrompt` | Your own instructions for the assistant (Enterprise). Leave it out to use the default saved on your key or account; send `''` to skip that default. |
+| `promptSystem` | The answer style: `'vedic'`, `'kp'`, `'western'`, `'vastu'`, `'numerology'`, `'faith'` or `'general'`. Without it the style is picked from the question. |
+| `thinkingSummary` | Streams only. `true` adds a short note on how the model reasoned. Standard and Pro Ultra give one, though not on every turn. |
+
+### Models, prices and token counts
+
+Both calls are free.
+
+```javascript
+const { models, limits } = await client.getModels();
+for (const model of models) {
+  console.log(model.name, model.available, model.inputUsdPerMillion, model.outputUsdPerMillion);
+}
+
+const { inputTokens } = await client.countTokens({ question, speed: 'pro-ultra', conversationId });
+```
+
+`countTokens` takes the same fields as `askQuestion` and counts the question
+with its instructions, photos and saved conversation. The birth chart joins only
+when the answer is written, so the bill shows more tokens. Standard and Pro Ultra
+can be counted.
+
 ### Streaming Responses (Real-Time)
 
 The iterator yields one string per complete Server-Sent Event (`data` payload),
 not per network chunk. Multiline data is joined with newlines; an unfinished
 event at connection end is discarded. Closing the iterator releases the
 response. A stream is never automatically retried.
+
+**React Native does not deliver piece by piece.** Its built-in `fetch` has no
+response stream, so the SDK reads the stream with `XMLHttpRequest`: the events
+arrive together, in order, once the whole answer is ready. Show a loading state
+there, or call `askQuestion` if you do not need the events.
 
 ```javascript
 // Stream responses for better UX
@@ -718,7 +765,7 @@ for await (const chunk of client.askQuestionStream({
   process.stdout.write(chunk);
 }
 
-// Events: 'started', 'progress', 'stage_completed', 'clause', 'ask_user', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
+// Events: 'started', 'progress', 'stage_completed', 'clause', 'chart', 'ask_user', 'tool_use', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
 ```
 
 #### Typed events, the final answer and cancelling
@@ -735,7 +782,7 @@ const stream = await client.streamQuestion(
 console.log(stream.requestId, stream.rateLimit); // x-request-id and x-ratelimit-* of this call
 
 for await (const event of stream) {
-  if (event.type === 'clause') process.stdout.write(event.data.text);
+  process.stdout.write(event.text ?? '');                // the next piece of the answer
   if (event.type === 'ask_user') showCard(event.data);   // see below
   if (event.type === 'completed') console.log(event.data.conversationId);
 }
@@ -767,6 +814,47 @@ if (first.askUser) {
   console.log((await next.finalAnswer()).answer);
 }
 ```
+
+#### Your own tools, and charts (agent mode preview)
+
+Agent mode is a preview that Vedika switches on per API key. On any other key
+the API ignores `tools`, and no `chart` or `tool_use` event is sent.
+
+Name up to 16 tools with a question. When the answer needs one, the turn stops
+and the call comes back; run it in your app and send the same question again
+with the result. `input` always matches your `inputSchema`. A turn waits one
+hour for its results. Each request is charged for its own answer work only;
+your tool's run is never charged.
+
+```javascript
+const ask = {
+  question: 'Which of my saved dates suits a house move?',
+  birthDetails,
+  speed: 'pro-ultra',
+  tools: [{
+    name: 'saved_dates',
+    description: 'The dates this person saved in the app.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  }],
+};
+let result = await (await client.streamQuestion(ask)).finalAnswer();
+while (result.toolCalls) {
+  const toolResults = await Promise.all(result.toolCalls.toolUses.map(async (call) => ({
+    toolUseId: call.id,
+    content: await runMyTool(call.name, call.input),   // text or JSON; { isError: true } when it failed
+  })));
+  const { tools, ...same } = ask;                      // the first request's tools stay in force
+  const next = { ...same, toolTurnId: result.toolCalls.toolTurnId, toolResults };
+  result = await (await client.streamQuestion(next)).finalAnswer();
+}
+console.log(result.answer);
+for (const chart of result.charts ?? []) showImage(chart.dataUrl, chart.alt);
+```
+
+Ask for a chart ("show me my kundli", "draw my transits", "show my dasha
+periods") and the picture arrives as a `chart` event, an SVG data URL, before
+`completed`. `askQuestion` returns the same data as `charts`, `stopReason`,
+`toolTurnId` and `toolUses` on the answer.
 
 Every failed call now carries `error.requestId` and `error.rateLimit` (from the
 `x-request-id` and `x-ratelimit-*` headers) when the server answered.
@@ -849,17 +937,9 @@ const kundli = await client.request('POST', '/v2/astrology/kundli', {
 
 ## 💰 Pricing
 
-Token-based pricing - pay only for what you use:
-
-| Query Type | Cost | Tokens |
-|------------|------|--------|
-| Simple (daily horoscope) | $0.19 | ~500 |
-| Standard (birth chart) | $0.35 | ~800 |
-| Complex (comprehensive) | $0.65 | ~1,500 |
+You pay per query, and the price depends on the model and the request. Current prices and plans are on the pricing page: https://vedika.io/pricing
 
 **Free sandbox:** Test with 65 mock endpoints at [vedika.io/sandbox](https://vedika.io/sandbox) — no signup required. Production starts at $12/month.
-
-See full pricing: https://vedika.io/pricing.html
 
 ## 🔧 Configuration
 
@@ -878,7 +958,7 @@ const client = new VedikaClient({
   baseUrl: 'https://api.vedika.io',  // Optional -- only this origin or loopback (see below)
   timeout: 60000,  // Request timeout in milliseconds
   maxRetries: 3,  // Safe retries only (see Retries and idempotency)
-  cacheEnabled: true,  // Enable prompt caching for cost savings
+  cacheEnabled: true,  // No effect; caching is automatic
   language: 'en',  // Default language for responses
   allowInsecureHttp: false  // Legacy option; cannot enable custom origins or remote HTTP
 });

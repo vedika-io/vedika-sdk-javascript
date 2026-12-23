@@ -3,11 +3,14 @@
  *
  * The stream names every frame. `ask_user` is the model asking the person a
  * question: show it, then send the pick as the next question on the same
- * `conversationId` (there is no resume token).
+ * `conversationId` (there is no resume token). `tool_use` is the model calling
+ * your own tools: run them and ask again with the results.
  */
 import { SseEvent } from './sse';
 import { NetworkError, VedikaAPIError } from './exceptions';
 import { bodyChunks } from './stream-body';
+import { AnswerChart, AnswerToolCalls } from './agent-tools';
+import type { AnswerWebSearch } from './types';
 
 /** One option of an `ask_user` question. */
 export interface AskOption {
@@ -48,16 +51,50 @@ export interface CompletedEvent {
   [key: string]: any;
 }
 
+/** A piece of work behind the answer, as it starts and ends. */
+export interface AnswerStep {
+  /** What is being worked out, such as `vedika_natal_chart`. */
+  tool: string;
+  /** How many items the step covers. */
+  count: number;
+  status: 'started' | 'completed' | 'failed';
+}
+
 /** A frame of the answer stream. Unknown frames arrive as `unknown`, never as an error. */
-export type StreamEvent =
+export type StreamEvent = StreamFrame & {
+  /**
+   * What to print for this event, when there is something: the next piece of the answer with the
+   * space or line break in front of it, or the whole answer when it came in one piece. Printing the
+   * `text` of every event prints the answer.
+   */
+  text?: string;
+};
+
+type StreamFrame =
   | { type: 'started'; data: { status?: string; [key: string]: any } }
+  | { type: 'step'; data: AnswerStep }
+  | { type: 'stage_started'; data: { stage: string; data?: any; [key: string]: any } }
   | { type: 'stage_completed'; data: { stage: string; data?: any; [key: string]: any } }
   | { type: 'progress'; data: { status?: string; [key: string]: any } }
-  | { type: 'clause'; data: { text: string } }
+  /** Support text to show the reader at once and keep on screen, in `metadata.safety.supportCard`. */
+  | { type: 'safety'; data: { metadata?: { safety?: { supportCard?: string; [key: string]: any } } } }
+  /** With `thinkingSummary`: the reasoning so far. Each one replaces the one before; it is not part of the answer. */
+  | { type: 'thinking_progress'; data: { text: string } }
+  | { type: 'clause'; data: { text: string; /** The separator in front, sent when it is not one space. */ gap?: string } }
+  /** With `thinkingSummary`: a short note on the reasoning. It is not part of the answer. */
+  | { type: 'thinking_summary'; data: { text: string } }
+  | { type: 'chart'; data: AnswerChart }
+  /** Agent mode preview: one calculator's result, to draw beside the answer. */
+  | { type: 'card'; data: { tool: string; data: Record<string, any> } }
+  /** Agent mode preview: the answer was written at a limit, so it may be less complete. */
+  | { type: 'answer_limited'; data: { reason: 'steps' | 'time' | 'budget' | 'length' | 'step_failed' } }
   | { type: 'ask_user'; data: AskUser }
+  | { type: 'tool_use'; data: AnswerToolCalls }
   | { type: 'completed'; data: CompletedEvent }
   | { type: 'billing_completed'; data: Record<string, any> }
   | { type: 'billing_error'; data: Record<string, any> }
+  /** With `webSearch`: the pages the answer cites and what the searches cost. */
+  | { type: 'web_search'; data: AnswerWebSearch }
   | { type: 'data_sources'; data: any }
   | { type: 'error'; data: Record<string, any> }
   | { type: 'unknown'; event: string; data: any };
@@ -78,14 +115,23 @@ export interface FinalAnswer {
   conversationId?: string;
   /** Set when the model asked the user a question instead of finishing. */
   askUser?: AskUser;
+  /** Set when the model called your tools instead of finishing. */
+  toolCalls?: AnswerToolCalls;
+  /** The charts the turn drew. */
+  charts?: AnswerChart[];
+  /** With `webSearch`: the pages the answer cites and what the searches cost. */
+  webSearch?: AnswerWebSearch;
+  /** With `thinkingSummary`: a short note on how the model reasoned, when the turn had one. */
+  thinkingSummary?: string;
   completed?: CompletedEvent;
   billing?: Record<string, any>;
   requestId?: string;
 }
 
 const KNOWN = new Set([
-  'started', 'stage_completed', 'progress', 'clause', 'ask_user',
-  'completed', 'billing_completed', 'billing_error', 'data_sources', 'error',
+  'started', 'step', 'stage_started', 'stage_completed', 'progress', 'safety', 'thinking_progress',
+  'clause', 'thinking_summary', 'chart', 'card', 'answer_limited', 'tool_use', 'ask_user',
+  'completed', 'billing_completed', 'billing_error', 'web_search', 'data_sources', 'error',
 ]);
 
 /** Turn one SSE frame into a typed event. A frame that is not JSON is `unknown` with the raw text. */
@@ -98,6 +144,9 @@ export function parseStreamEvent(frame: SseEvent): StreamEvent {
   }
   if (!KNOWN.has(frame.event)) return { type: 'unknown', event: frame.event, data };
   if (frame.event === 'ask_user' && !isAskUser(data)) {
+    return { type: 'unknown', event: frame.event, data };
+  }
+  if (frame.event === 'tool_use' && !Array.isArray(data?.toolUses)) {
     return { type: 'unknown', event: frame.event, data };
   }
   return { type: frame.event, data } as StreamEvent;
@@ -164,6 +213,10 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
   private clauses: string[] = [];
   private completed?: CompletedEvent;
   private ask?: AskUser;
+  private calls?: AnswerToolCalls;
+  private charts: AnswerChart[] = [];
+  private webSearch?: AnswerWebSearch;
+  private thinkingSummary?: string;
   private billing?: Record<string, any>;
 
   constructor(source: AsyncIterable<SseEvent>, meta: { requestId?: string; rateLimit?: RateLimitInfo } = {}) {
@@ -183,11 +236,21 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
   }
 
   private note(event: StreamEvent): void {
-    if (event.type === 'clause' && typeof event.data?.text === 'string') this.clauses.push(event.data.text);
-    else if (event.type === 'ask_user') this.ask = event.data;
+    if (event.type === 'clause' && typeof event.data?.text === 'string') {
+      // The API names the separator only when it is not one space.
+      const gap = event.data.gap ?? (this.clauses.length > 0 ? ' ' : '');
+      event.text = gap + event.data.text;
+      this.clauses.push(event.text);
+    } else if (event.type === 'ask_user') this.ask = event.data;
+    else if (event.type === 'tool_use') this.calls = event.data;
+    else if (event.type === 'chart') this.charts.push(event.data);
+    else if (event.type === 'web_search') this.webSearch = event.data;
+    else if (event.type === 'thinking_summary') this.thinkingSummary = event.data?.text;
     else if (event.type === 'billing_completed') this.billing = event.data;
     else if (event.type === 'completed') {
       this.completed = event.data;
+      // A short answer comes whole, with no clause before it.
+      if (this.clauses.length === 0 && typeof event.data?.response === 'string') event.text = event.data.response;
       if (typeof event.data?.conversationId === 'string') this.conversationId = event.data.conversationId;
     }
   }
@@ -231,6 +294,10 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
       answer: typeof this.completed?.response === 'string' ? this.completed.response : this.clauses.join(''),
       ...(this.conversationId !== undefined && { conversationId: this.conversationId }),
       ...(this.ask !== undefined && { askUser: this.ask }),
+      ...(this.calls !== undefined && { toolCalls: this.calls }),
+      ...(this.charts.length > 0 && { charts: this.charts }),
+      ...(this.webSearch !== undefined && { webSearch: this.webSearch }),
+      ...(this.thinkingSummary !== undefined && { thinkingSummary: this.thinkingSummary }),
       ...(this.completed !== undefined && { completed: this.completed }),
       ...(this.billing !== undefined && { billing: this.billing }),
       ...(this.requestId !== undefined && { requestId: this.requestId }),
