@@ -9,7 +9,7 @@ const LINK = {
   token: 'header.payload.signature',
   room: 'vc-00000000-0000-4000-8000-000000000001',
   expiresAt: '2027-01-15T08:10:00Z',
-  tier: 'vedika-voice-standard',
+  tier: 'vedika-voice-expressive',
 };
 const BIRTH = { datetime: '1990-05-15T10:30:00+05:30', latitude: 28.6139, longitude: 77.209 };
 
@@ -47,7 +47,7 @@ describe('createVoiceCall', () => {
     const s = await serve(json(200, LINK));
     try {
       const link = await s.client().createVoiceCall({
-        tier: 'vedika-voice-premium', language: 'hi',
+        tier: 'vedika-voice-turbo', language: 'hi',
         conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
       });
       expect(link).toEqual(LINK);
@@ -57,7 +57,7 @@ describe('createVoiceCall', () => {
     expect(s.requests[0].url).toBe('/api/v1/voice/call');
     expect(s.requests[0].headers['content-type']).toMatch(/^application\/json/);
     expect(JSON.parse(s.requests[0].raw.toString())).toEqual({
-      tier: 'vedika-voice-premium', language: 'hi',
+      tier: 'vedika-voice-turbo', language: 'hi',
       conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
     });
   });

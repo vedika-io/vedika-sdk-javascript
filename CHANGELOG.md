@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-22
+
+### Added
+- `text` on a `streamQuestion()` event: what to print for it. Printing it for every event prints the whole answer, also when a short answer comes in one piece with no `clause` event.
+- `webSearch: true` on a question lets a Pro Ultra answer search the web. The pages it used and the price come back as `webSearch` on the answer, as a `web_search` event on a stream, and as `webSearch` on `finalAnswer()`.
+- `systemPrompt` (your own instructions, Enterprise), `promptSystem` (the answer style) and `responseFormat: 'json_schema'` with `responseSchema` on a question.
+- `thinkingSummary: true` on a streamed question: a short note on how the model reasoned, as a `thinking_summary` event and on `finalAnswer()`.
+- `getModels()` lists the models with their prices, limits and settings, and `countTokens()` counts the tokens of a question without asking it. Both are free.
+
+### Changed
+- `streamQuestion()` now names every event the API documents: `step`, `stage_started`, `safety`, `thinking_progress`, `thinking_summary`, `card`, `answer_limited` and `web_search` used to arrive as `unknown`. If you read one of them through `event.event`, read `event.type` instead.
+
+### Fixed
+- The text so far (`partialAnswer`) of a stream that broke had no space between its sentences.
+- `streamQuestion()` and `askQuestionStream()` dropped `system`, `partnerBirthDetails`, `includeRemedies`, `category` and `responseFormat`. They now send every field that `askQuestion()` sends.
+
+## [4.1.1] - 2026-12-19
+
+### API
+- The answer stream now sends `step` events (`tool`, `count`, `status`) on ordinary turns, and the final `data_sources` event lists `sources`. `streamQuestion()` reports `step` as `unknown` for now.
+
+### Fixed
+- The README printed a typed price table that was higher than what is charged. It now links to https://vedika.io/pricing.
+
+### Security
+- Security update.
+
+## [4.1.0] - 2026-12-16
+
+### Added
+- `effort` on a question (`askQuestion`, `streamQuestion`, `askQuestionStream`) sets reasoning depth to `'low'`, `'medium'`, `'high'` or `'max'`. Pro Ultra and Standard on the unified engine accept it, including Standard with `version: '2.5'`. Omit it to keep the tier's rule. `fast` and `eco` return 400 `CONTROL_UNSUPPORTED_FOR_TIER` for a valid setting. Unknown values return 400 `INVALID_EFFORT`.
+- Agent mode preview (Vedika switches it on per API key): `tools`, `toolTurnId` and `toolResults` on a question let the model call your own tools. The `tool_use` and `chart` stream events are typed, and `finalAnswer()` returns them as `toolCalls` and `charts`; `askQuestion` types `charts`, `stopReason`, `toolTurnId` and `toolUses`. On any other key the API ignores the fields.
+
+### Fixed
+- The `User-Agent` header names this release. It said `3.3.1` in 4.0.0 and 4.0.1.
+
 ## [4.0.1] - 2026-11-24
 
 ### Security

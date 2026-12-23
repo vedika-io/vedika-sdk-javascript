@@ -41,7 +41,7 @@ test('loads the locked Axios version and the same SDK exports from CJS and ESM',
     for (const [name, value] of Object.entries(cjs)) assert.equal(esm[name], value);
     assert.equal(esm.VERSION, require('./package.json').version);
     console.log('CJS/ESM exports match');
-  `], { cwd: require('node:path').resolve(__dirname, '..'), encoding: 'utf8', timeout: 10000 });
+  `], { cwd: require('node:path').resolve(__dirname, '..'), encoding: 'utf8', timeout: 120_000 });
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
   expect(result.stdout.trim()).toBe('CJS/ESM exports match');

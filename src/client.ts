@@ -26,6 +26,9 @@ import {
   PredictionQuery,
   HoroscopeQuery,
   EnhancedQuestionQuery,
+  CountTokensQuery,
+  ModelList,
+  TokenCount,
   QuestionGenerationControls,
   VastuReportQuestion,
   ChartType,
@@ -103,6 +106,7 @@ import { certifiedIdempotencyHeaders } from './idempotency-policy';
 import { sseData, sseEvents } from './sse';
 import { QuestionStream, askUserReplyText, guardChunks, readResponseMeta } from './stream-events';
 import { bodyChunks, streamAdapter } from './stream-body';
+import { answerToolFields } from './agent-tools';
 import { encodeQuestionImages } from './question-images';
 import {
   PALM_DEFAULT_TIMEOUT_MS,
@@ -159,6 +163,20 @@ function offsetFromDatetime(dt: string): string | undefined {
 /** Strip a leading slash so `vastu('/score/overall')` and `vastu('score/overall')` both work. */
 function stripLeadingSlash(path: string): string {
   return path.replace(/^\/+/, '');
+}
+
+/**
+ * A caller value as one escaped URL path segment. With `route` the value names an operation (`score/overall`,
+ * `dosha/grahan`) and may hold several segments, each held to the same rule.
+ * Characters an ordinary id may carry unescaped stay as they are.
+ */
+function pathSegment(name: string, value: unknown, route = false): string {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  if (route) return text.split('/').map((part) => pathSegment(name, part)).join('/');
+  if (text === '' || text === '.' || text === '..' || /[/\\]/.test(text)) {
+    throw new ValidationError(`${name} is not a valid value for a URL path`);
+  }
+  return encodeURIComponent(text).replace(/%(24|26|2B|2C|3A|3B|3D|40)/g, (code) => decodeURIComponent(code));
 }
 
 /**
@@ -240,15 +258,18 @@ function isReplayableTransport(config: any): boolean {
   return config.responseType !== 'stream' && config.responseType !== 'arraybuffer';
 }
 
+/** Free, so sending it twice costs nothing. */
+const FREE_COUNT_PATH = '/api/v1/models/count-tokens';
+
 /**
  * True when repeating the request after an AMBIGUOUS failure (timeout, dropped
- * connection, 502/503/504) cannot charge twice: GET/HEAD/OPTIONS, or a request
- * that carries a client idempotency key the server dedupes on.
+ * connection, 502/503/504) cannot charge twice: GET/HEAD/OPTIONS, a token count,
+ * or a request that carries a client idempotency key the server dedupes on.
  */
 function isRetryableRequest(config: any): boolean {
   if (!isReplayableTransport(config)) return false;
   const method = (config.method || 'get').toLowerCase();
-  if (method === 'get' || method === 'head' || method === 'options') return true;
+  if (method === 'get' || method === 'head' || method === 'options' || config.url === FREE_COUNT_PATH) return true;
   return usesBodyIdentity(config.url) || hasIdempotencyHeader(config.headers);
 }
 
@@ -342,10 +363,14 @@ function assertVastuJobId(jobId: unknown): string {
  * validates the values and refuses unsupported ones before billing; nothing is
  * checked here.
  */
-/** A question for the answer stream: the usual query plus the conversation to continue. */
-export type StreamQuestionQuery = QuestionQuery & QuestionGenerationControls & {
-  /** Continue this conversation (from `completed.conversationId`). */
-  conversationId?: string;
+/** A question for the answer stream: the same fields as `askQuestion`, and `thinkingSummary`. */
+export type StreamQuestionQuery = EnhancedQuestionQuery & {
+  /**
+   * `true` adds a short readable note on how the model reasoned, as a
+   * `thinking_summary` event and as `thinkingSummary` on the final answer.
+   * `standard` and `pro-ultra` give one, though not on every turn.
+   */
+  thinkingSummary?: boolean;
 };
 
 /** Options for opening an answer stream. */
@@ -355,15 +380,37 @@ export interface StreamRequestOptions {
 }
 
 function generationControlFields(query: QuestionGenerationControls): QuestionGenerationControls {
-  const fields: QuestionGenerationControls = {};
+  const fields: QuestionGenerationControls = answerToolFields(query);
   if (query.images?.length) fields.images = encodeQuestionImages(query.images);
   if (query.speed) fields.speed = query.speed;
   if (query.version) fields.version = query.version;
   if (query.detail) fields.detail = query.detail;
+  if (query.effort) fields.effort = query.effort;
   if (query.maxTokens != null) fields.maxTokens = query.maxTokens;
   if (query.stop != null) fields.stop = query.stop;
   if (query.seed != null) fields.seed = query.seed;
   return fields;
+}
+
+/** The body of a question. An answer, a stream and a token count all send the same one. */
+function questionBody(query: CountTokensQuery, defaultLanguage: string): Record<string, unknown> {
+  return {
+    question: query.question,
+    ...(query.birthDetails !== undefined && { birthDetails: query.birthDetails }),
+    language: query.language || defaultLanguage,
+    ...(query.system && { system: query.system }),
+    ...generationControlFields(query),
+    ...(query.conversationId && { conversationId: query.conversationId }),
+    ...(query.partnerBirthDetails && { partnerBirthDetails: query.partnerBirthDetails }),
+    ...(query.includeRemedies !== undefined && { includeRemedies: query.includeRemedies }),
+    ...(query.category && { category: query.category }),
+    ...(query.responseFormat && { responseFormat: query.responseFormat }),
+    ...(query.responseSchema && { responseSchema: query.responseSchema }),
+    ...(query.webSearch !== undefined && { webSearch: query.webSearch }),
+    // An empty string is a choice: it skips the default saved on the key or the account.
+    ...(query.systemPrompt !== undefined && { systemPrompt: query.systemPrompt }),
+    ...(query.promptSystem && { promptSystem: query.promptSystem }),
+  };
 }
 
 /** Idempotency-Key rule shared by the multipart upload: 1-256 visible ASCII characters. */
@@ -653,7 +700,7 @@ export class VedikaClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
-        'User-Agent': 'vedika-javascript-sdk/3.3.1',
+        'User-Agent': 'vedika-javascript-sdk/4.2.0',
       },
       // Credential-routing hardening, NODE TRANSPORT ONLY: no redirect is
       // ever followed. Stripping auth headers is not enough, because a 307 or
@@ -664,6 +711,8 @@ export class VedikaClient {
       // opaquely and cannot be intercepted here, so browser callers should keep
       // keys server-side behind their own proxy.
       maxRedirects: 0,
+      // A local server is called directly.
+      ...(isLoopbackHost(new URL(allowedOrigin).hostname) && { proxy: false as const }),
     });
 
     // The constructor check alone is not the invariant. axios ignores `baseURL`
@@ -951,23 +1000,22 @@ export class VedikaClient {
    *   detail: 'brief',
    *   maxTokens: 600
    * });
+   *
+   * // Let the answer search the web, and show the pages it used
+   * const timings = await client.askQuestion({
+   *   question: 'What time does the Kashi Vishwanath temple open today?',
+   *   birthDetails,
+   *   speed: 'pro-ultra',
+   *   webSearch: true
+   * });
+   * for (const page of timings.webSearch?.sources ?? []) console.log(page.title, page.url);
    * ```
    */
   async askQuestion(query: QuestionQuery | EnhancedQuestionQuery): Promise<QuestionResponse> {
-    const enhanced = query as EnhancedQuestionQuery;
-    const response = await this.client.post<QuestionResponse>('/api/v1/astrology/query', {
-      question: query.question,
-      birthDetails: query.birthDetails,
-      language: query.language || this.defaultLanguage,
-      ...(enhanced.system && { system: enhanced.system }),
-      ...generationControlFields(enhanced),
-      ...(enhanced.conversationId && { conversationId: enhanced.conversationId }),
-      ...(enhanced.partnerBirthDetails && { partnerBirthDetails: enhanced.partnerBirthDetails }),
-      ...(enhanced.includeRemedies !== undefined && { includeRemedies: enhanced.includeRemedies }),
-      ...(enhanced.category && { category: enhanced.category }),
-      ...(enhanced.responseFormat && { responseFormat: enhanced.responseFormat }),
-    });
-
+    const response = await this.client.post<QuestionResponse>(
+      '/api/v1/astrology/query',
+      questionBody(query, this.defaultLanguage),
+    );
     return response.data;
   }
 
@@ -1045,7 +1093,7 @@ export class VedikaClient {
    * ```typescript
    * const stream = await client.streamQuestion({ question, birthDetails });
    * for await (const event of stream) {
-   *   if (event.type === 'clause') process.stdout.write(event.data.text);
+   *   process.stdout.write(event.text ?? '');
    *   if (event.type === 'ask_user') showCard(event.data);
    * }
    * console.log(stream.conversationId, stream.requestId);
@@ -1087,11 +1135,8 @@ export class VedikaClient {
       return await this.client.post(
         '/api/v1/astrology/query/stream',
         {
-          question: query.question,
-          birthDetails: query.birthDetails,
-          language: query.language || this.defaultLanguage,
-          ...(query.conversationId && { conversationId: query.conversationId }),
-          ...generationControlFields(query),
+          ...questionBody(query, this.defaultLanguage),
+          ...(query.thinkingSummary !== undefined && { thinkingSummary: query.thinkingSummary }),
         },
         {
           responseType: 'stream',
@@ -1301,19 +1346,19 @@ export class VedikaClient {
 
   /** Get birth chart via V2 endpoint (faster, cheaper) */
   async getBirthChartV2(type: ChartType | string, birthDetails: V2Query): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${type}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('type', type, true)}`, birthDetails);
     return response.data;
   }
 
   /** Get Dasha periods via V2 endpoint */
   async getDashaV2(system: DashaSystem | string, birthDetails: V2Query): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${system}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('system', system, true)}`, birthDetails);
     return response.data;
   }
 
   /** Get Dosha analysis via V2 endpoint */
   async getDoshasV2(type: DoshaType | string, birthDetails: V2Query): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${type}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('type', type, true)}`, birthDetails);
     return response.data;
   }
 
@@ -1323,7 +1368,7 @@ export class VedikaClient {
     male: V2Query,
     female: V2Query
   ): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${type}`, { male, female });
+    const response = await this.client.post(`/v2/astrology/${pathSegment('type', type, true)}`, { male, female });
     return response.data;
   }
 
@@ -1343,7 +1388,7 @@ export class VedikaClient {
     type: MuhurtaType | string,
     options?: { latitude?: number; longitude?: number; timezone?: string }
   ): Promise<Record<string, any>> {
-    const response = await this.client.get(`/v2/astrology/${type}`, { params: options });
+    const response = await this.client.get(`/v2/astrology/${pathSegment('type', type, true)}`, { params: options });
     return response.data;
   }
 
@@ -1351,7 +1396,7 @@ export class VedikaClient {
   async getDivisionalChart(chart: DivisionalChartType | string, birthDetails: V2Query): Promise<Record<string, any>> {
     // D2 'hora' is /v2/astrology/hora-chart; /hora is the muhurta planetary-hours endpoint.
     const path = (chart === 'hora' || chart === 'D2') ? 'hora-chart' : chart;
-    const response = await this.client.post(`/v2/astrology/${path}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('chart', path, true)}`, birthDetails);
     return response.data;
   }
 
@@ -1360,13 +1405,13 @@ export class VedikaClient {
     period: PredictionPeriod | string,
     options?: PredictionQuery
   ): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/prediction/${period}`, options);
+    const response = await this.client.post(`/v2/astrology/prediction/${pathSegment('period', period)}`, options);
     return response.data;
   }
 
   /** Get Ashtakavarga analysis */
   async getAshtakavarga(type: 'ashtakavarga' | 'sarvashtakavarga' | string, birthDetails: V2Query): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${type}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('type', type, true)}`, birthDetails);
     return response.data;
   }
 
@@ -1378,7 +1423,7 @@ export class VedikaClient {
 
   /** Get planetary strength analysis */
   async getStrength(type: StrengthType | string, birthDetails: V2Query): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/${type}`, birthDetails);
+    const response = await this.client.post(`/v2/astrology/${pathSegment('type', type, true)}`, birthDetails);
     return response.data;
   }
 
@@ -1387,7 +1432,7 @@ export class VedikaClient {
     type: NumerologyType | string,
     options: { name?: string; birthDate?: string; system?: string; year?: number }
   ): Promise<Record<string, any>> {
-    const response = await this.client.post(`/v2/astrology/numerology/${type}`, options);
+    const response = await this.client.post(`/v2/astrology/numerology/${pathSegment('type', type, true)}`, options);
     return response.data;
   }
 
@@ -1417,12 +1462,13 @@ export class VedikaClient {
       if (!jobPath) throw new ValidationError('Job paths are jobs/{jobId}, jobs/{jobId}/results and jobs/{jobId}/cancel');
       assertVastuJobId(jobPath[1]);
     }
+    const route = pathSegment('op', path, true);
     const config = vastuCallConfig(path, options);
     const response = isVastuGetOp(path)
-      ? await this.client.get(`/v2/astrology/vastu/${path}`, { params, ...config })
+      ? await this.client.get(`/v2/astrology/vastu/${route}`, { params, ...config })
       : config
-        ? await this.client.post(`/v2/astrology/vastu/${path}`, params, config)
-        : await this.client.post(`/v2/astrology/vastu/${path}`, params);
+        ? await this.client.post(`/v2/astrology/vastu/${route}`, params, config)
+        : await this.client.post(`/v2/astrology/vastu/${route}`, params);
     return response.data;
   }
 
@@ -1435,13 +1481,14 @@ export class VedikaClient {
     if (/\{id\}/.test(operation)) {
       throw new ValidationError(`${operation} carries a job id; use vastuJobStatus, vastuJobResults or vastuJobCancel`);
     }
+    const route = pathSegment('operation', operation, true);
     const payload = (params ?? {}) as object;
     const config = vastuCallConfig(operation, options);
     const response = isVastuGetOp(operation)
-      ? await this.client.get(`/v2/astrology/vastu/${operation}`, { params: payload, ...config })
+      ? await this.client.get(`/v2/astrology/vastu/${route}`, { params: payload, ...config })
       : config
-        ? await this.client.post(`/v2/astrology/vastu/${operation}`, payload, config)
-        : await this.client.post(`/v2/astrology/vastu/${operation}`, payload);
+        ? await this.client.post(`/v2/astrology/vastu/${route}`, payload, config)
+        : await this.client.post(`/v2/astrology/vastu/${route}`, payload);
     // The general client unwraps V2 data. Exact typed methods expose the
     // original response so success, billing, and metadata match their types.
     return (response.data?.__envelope ?? response.data) as VastuOperationContracts[Operation]['response'];
@@ -1455,7 +1502,7 @@ export class VedikaClient {
    */
   async vastuReference(table: string): Promise<Record<string, unknown>> {
     const response = await this.client.get(
-      `/v2/astrology/vastu/${stripLeadingSlash(table)}`
+      `/v2/astrology/vastu/${pathSegment('table', stripLeadingSlash(table), true)}`
     );
     return response.data;
   }
@@ -1469,7 +1516,7 @@ export class VedikaClient {
     params: Record<string, unknown>,
     options?: VastuCallOptions
   ): Promise<Record<string, unknown>> {
-    return this.postVastu(`mandala/project/${stripLeadingSlash(scheme)}`, params, options);
+    return this.postVastu(`mandala/project/${pathSegment('scheme', stripLeadingSlash(scheme))}`, params, options);
   }
 
   /** Exact door-pada operation. Body requires `plotPolygon` and `doorXY`. */
@@ -1556,7 +1603,7 @@ export class VedikaClient {
     params: Record<string, unknown>,
     options?: VastuCallOptions
   ): Promise<Record<string, unknown>> {
-    return this.postVastu(`room/${stripLeadingSlash(roomType)}`, params, options);
+    return this.postVastu(`room/${pathSegment('roomType', stripLeadingSlash(roomType))}`, params, options);
   }
 
   /** Site-feature placement, e.g. `vastuPlacement('borewell', { zone: 'north-east' })`. */
@@ -1565,7 +1612,7 @@ export class VedikaClient {
     params: Record<string, unknown>,
     options?: VastuCallOptions
   ): Promise<Record<string, unknown>> {
-    return this.postVastu(`placement/${stripLeadingSlash(feature)}`, params, options);
+    return this.postVastu(`placement/${pathSegment('feature', stripLeadingSlash(feature))}`, params, options);
   }
 
   /**
@@ -1577,7 +1624,7 @@ export class VedikaClient {
     params: Record<string, unknown>,
     options?: VastuCallOptions
   ): Promise<VastuOperationResult> {
-    return this.postVastu(`audit/${stripLeadingSlash(kind)}`, params, options);
+    return this.postVastu(`audit/${pathSegment('kind', stripLeadingSlash(kind))}`, params, options);
   }
 
   /**
@@ -1609,7 +1656,7 @@ export class VedikaClient {
     params: Record<string, unknown>,
     options?: VastuCallOptions
   ): Promise<VastuOperationResult> {
-    return this.postVastu(`score/${stripLeadingSlash(kind)}`, params, options);
+    return this.postVastu(`score/${pathSegment('kind', stripLeadingSlash(kind))}`, params, options);
   }
 
   async vastuCompareVersions(params: VastuCompareVersionsRequest, options?: VastuCallOptions): Promise<VastuCompareVersionsResponse> {
@@ -1917,10 +1964,11 @@ export class VedikaClient {
     const system = options?.system || 'vedic';
     const basePath = system === 'western' ? '/v2/western' : '/v2/astrology';
     const period = options?.period || 'daily';
+    const segment = pathSegment('sign', sign);
     // Western only exposes the base /horoscope/{sign}; the Vedic path supports /{period} segments.
     const path = (period === 'daily' || system === 'western')
-      ? `${basePath}/horoscope/${sign}`
-      : `${basePath}/horoscope/${sign}/${period}`;
+      ? `${basePath}/horoscope/${segment}`
+      : `${basePath}/horoscope/${segment}/${pathSegment('period', period)}`;
     const response = await this.client.get(path);
     return response.data;
   }
@@ -1981,7 +2029,7 @@ export class VedikaClient {
     person1: V2Query,
     person2: V2Query
   ): Promise<WesternRelationshipResult> {
-    const response = await this.client.post(`/v2/western/${type}`, { person1, person2 });
+    const response = await this.client.post(`/v2/western/${pathSegment('type', type)}`, { person1, person2 });
     return normalizeWesternRelationship(response.data as Record<string, any>);
   }
 
@@ -2131,7 +2179,7 @@ export class VedikaClient {
     /** Draw a tarot spread (spread id is a path segment: love, career, celtic-cross, …) */
     draw: async (spread: string, question?: string): Promise<TarotReading> => {
       const response = await this.client.post<TarotReading>(
-        `/v2/tarot/draw/${encodeURIComponent(spread)}`,
+        `/v2/tarot/draw/${pathSegment('spread', spread)}`,
         { ...(question && { question }) },
       );
       const _body = response.data as any;
@@ -2195,7 +2243,7 @@ export class VedikaClient {
   public crystals = {
     /** Get crystals recommended for a zodiac sign */
     byZodiac: async (sign: string): Promise<Crystal[]> => {
-      const response = await this.client.get<Crystal[]>(`/v2/crystals/by-zodiac/${encodeURIComponent(sign)}`);
+      const response = await this.client.get<Crystal[]>(`/v2/crystals/by-zodiac/${pathSegment('sign', sign)}`);
       return response.data;
     },
 
@@ -2273,7 +2321,7 @@ export class VedikaClient {
 
     /** Get daily horoscope for a zodiac sign */
     horoscope: async (sign: string): Promise<Record<string, any>> => {
-      const response = await this.client.get(`/v2/astrology/horoscope/${sign}`);
+      const response = await this.client.get(`/v2/astrology/horoscope/${pathSegment('sign', sign)}`);
       return response.data;
     },
   };
@@ -2457,7 +2505,38 @@ export class VedikaClient {
 
   /** Delete a conversation */
   async deleteConversation(conversationId: string): Promise<void> {
-    await this.client.delete(`/api/v1/conversations/${conversationId}`);
+    await this.client.delete(`/api/v1/conversations/${pathSegment('conversationId', conversationId)}`);
+  }
+
+  /**
+   * List the models with their prices, limits and the settings each one takes. Free.
+   *
+   * @example
+   * ```typescript
+   * const { models } = await client.getModels();
+   * const proUltra = models.find((model) => model.id === 'pro-ultra');
+   * console.log(proUltra?.inputUsdPerMillion, proUltra?.supports.effort);
+   * ```
+   */
+  async getModels(): Promise<ModelList> {
+    const response = await this.client.get<ModelList>('/api/v1/models');
+    return response.data;
+  }
+
+  /**
+   * Count the tokens of a question, with its instructions, photos and saved
+   * conversation, without asking it. Free. The birth chart joins only when the
+   * answer is written, so the bill shows more. `standard` and `pro-ultra` can be
+   * counted; the other speeds return 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
+   *
+   * @example
+   * ```typescript
+   * const { inputTokens } = await client.countTokens({ question, speed: 'pro-ultra' });
+   * ```
+   */
+  async countTokens(query: CountTokensQuery): Promise<TokenCount> {
+    const response = await this.client.post<TokenCount>(FREE_COUNT_PATH, questionBody(query, this.defaultLanguage));
+    return response.data;
   }
 
   /** Get wallet usage and balance */
@@ -2505,8 +2584,8 @@ export class VedikaClient {
    * Returns a unified `VoiceResult` that branches on the server response:
    *
    * - **binary mode** (`kind: 'binary'`): TTS succeeded, `audio` holds the
-   *   raw audio bytes (WAV normally, MP3 when the backup voice answered;
-   *   `contentType` names which) and `meta` holds the parsed
+   *   raw audio bytes (`contentType` names the format, `audio/wav` or
+   *   `audio/mpeg`) and `meta` holds the parsed
    *   `X-Vedika-Voice-Meta` header.
    * - **json mode** (`kind: 'json'`): TTS fallback, `json.audio` is null
    *   and `json.response` holds the text answer.
@@ -2516,7 +2595,7 @@ export class VedikaClient {
    * const audioFile = new Blob([buffer], { type: 'audio/wav' });
    * const result = await client.askVoice({
    *   audio: audioFile,
-   *   tier: 'vedika-voice-standard',
+   *   tier: 'vedika-voice-expressive',
    *   birthDetails: { ... },
    * });
    * if (result.kind === 'binary') {

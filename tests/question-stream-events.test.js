@@ -224,3 +224,23 @@ test("the JS and Python fixture copies are identical", () => {
   const python = fs.readFileSync(path.join(__dirname, "..", "..", "python", "tests", "fixtures", "ask-user-stream.sse"));
   expect(python.equals(wire)).toBe(true);
 });
+
+test.each([
+  ["Your Moon is in Aquarius.", "It sits in your 6th house.", "Keep evenings for rest."],
+  ["Aapka Moon Kumbh mein hai.", "Yeh 6th house mein baitha hai.", "Shaam ko aaram kijiye, btaiye kb free hain?"],
+  ["आपका चंद्रमा कुंभ में है।", "यह छठे भाव में है।", "शाम को आराम कीजिए।"],
+])("printing the text of every event prints the answer: %s", async (first, second, third) => {
+  const frames = (...events) => Buffer.from(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(""));
+  const answer = `${first} ${second}\n\n${third}`;
+  const pieces = [["clause", { text: first }], ["clause", { text: second }], ["clause", { text: third, gap: "\n\n" }]];
+  const done = ["completed", { success: true, response: answer }];
+  // In pieces, and whole: a short answer has no clause event.
+  for (const body of [frames(["started", {}], ...pieces, done), frames(["started", {}], done)]) {
+    let printed = "";
+    for await (const event of await clientWith(body).client.streamQuestion(query)) printed += event.text ?? "";
+    expect(printed).toBe(answer);
+  }
+  const cut = await (await clientWith(frames(...pieces)).client.streamQuestion(query)).finalAnswer().catch((error) => error);
+  expect(cut).toBeInstanceOf(NetworkError);
+  expect(cut.partialAnswer).toBe(answer);
+});

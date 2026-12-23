@@ -62,6 +62,19 @@ describe('askQuestion sends the tier and answer-length controls', () => {
     });
   });
 
+  test('effort goes out as written, in every language, and is left out when not set', async () => {
+    await withServer(json(answer), async (client, requests) => {
+      const questions = ['How will my career go?', 'meri naukri kb lgegi btaiye, nhi pta', 'मेरी नौकरी कब लगेगी?', 'என் வேலை எப்போது?'];
+      for (const [index, question] of questions.entries()) {
+        await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', effort: ['low', 'medium', 'high', 'max'][index] });
+        expect(requests[index].body.effort).toBe(['low', 'medium', 'high', 'max'][index]);
+        expect(requests[index].body.question).toBe(question);
+      }
+      await client.askQuestion({ question: 'q', birthDetails, detail: 'brief' });
+      expect(requests[4].body).toEqual({ question: 'q', birthDetails, language: 'en', detail: 'brief' });
+    });
+  });
+
   test('standard speed with version and seed; a seed of 0 is still sent', async () => {
     await withServer(json(answer), async (client, requests) => {
       await client.askQuestion({ question: 'q', birthDetails, speed: 'standard', version: '2', seed: 0, stop: 'END', detail: 'detailed' });
