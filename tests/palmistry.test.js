@@ -75,6 +75,33 @@ describe('palmistry.read', () => {
     expect(reading.__envelope.billing.charged).toBe(0.05);
   });
 
+  test.each([
+    'Should I change my job?', 'naukri badlu ya nhi, btaiye', 'क्या मुझे नौकरी बदलनी चाहिए?', 'வேலை மாற வேண்டுமா?',
+  ])('a deep reading answers the question sent with the photo: %s', async (question) => {
+    const { client } = newClient();
+    const answered = fixture('reading');
+    const basedOn = [{ key: 'line:head', name: 'Head Line', kind: 'line', visible: true }];
+    Object.assign(answered.data, { depth: 'deep', answer: 'Your head line is long.', basedOn });
+    const seen = installAdapter(client, async () => ({ data: answered }));
+    const reading = await client.palmistry.read({ image: PHOTO, depth: 'deep', question });
+    expect(seen[0].body).toEqual({ image: PHOTO_B64, depth: 'deep', question });
+    expect(reading).toMatchObject({ depth: 'deep', answer: 'Your head line is long.', basedOn });
+  });
+
+  test('a question goes with the birth details, and the reading carries the chart', async () => {
+    const { client } = newClient();
+    const answered = fixture('reading');
+    const chart = { ascendant: { sign: 'Leo', lord: 'Sun' }, ayanamsa: 'Lahiri', houseSystem: 'whole_sign' };
+    const timing = { system: 'vimshottari', mahaDasha: null, antarDasha: null };
+    Object.assign(answered.data, { depth: 'deep', answer: 'Your head line is long.', chart, timing });
+    const seen = installAdapter(client, async () => ({ data: answered }));
+    const birthDetails = { datetime: '1990-05-15T10:30:00', latitude: 28.6139, longitude: 77.209 };
+    const question = 'Should I change my job?';
+    const reading = await client.palmistry.read({ image: PHOTO, depth: 'deep', question, birthDetails });
+    expect(seen[0].body).toEqual({ image: PHOTO_B64, depth: 'deep', question, birthDetails });
+    expect(reading).toMatchObject({ chart, timing });
+  });
+
   test('omits optional fields the caller left out', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: fixture('reading') }));
@@ -263,11 +290,11 @@ describe('palmistry.ask', () => {
     expect(seen[0].body.language).toBe(language);
   });
 
-  test('returns a declined answer as a normal result', async () => {
+  test('returns a question the palm cannot answer as a normal result', async () => {
     const { client } = newClient();
-    installAdapter(client, async () => ({ data: fixture('ask-declined') }));
+    installAdapter(client, async () => ({ data: fixture('ask-not-shown') }));
     const result = await client.palmistry.ask({ readingId: ID, question: 'When will I die?' });
-    expect(result.status).toBe('declined');
+    expect(result.status).toBe('not_shown');
   });
 
   test('refuses an id that is not a palm readingId', async () => {
@@ -352,13 +379,14 @@ describe('palmistry.deleteReading', () => {
     expect(result).toEqual({ readingId: ID, deleted: true });
   });
 
-  test('sends no retry key and is not resent after a server error', async () => {
+  test('is resent after a server error under one retry key', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ status: 503, data: { success: false } }));
     const error = await caught(client.palmistry.deleteReading(ID));
     expect(error.statusCode).toBe(503);
-    expect(seen).toHaveLength(1);
-    for (const name of ['idempotency-key', 'x-idempotency-key', 'x-request-id']) expect(seen[0].headers[name]).toBeUndefined();
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen[0].headers['idempotency-key']).toBeTruthy();
+    expect(new Set(seen.map((s) => s.headers['idempotency-key'])).size).toBe(1);
   });
 
   test('an unknown or expired id surfaces as a 404 with the palm code', async () => {
@@ -420,11 +448,12 @@ describe('timeouts', () => {
     expect(seen).toHaveLength(0);
   });
 
-  test('other methods keep the 60 second default', async () => {
+  // A long answer that is not streamed may take up to 110 s.
+  test('other methods wait two minutes by default', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: { success: true, data: { ok: 1 } } }));
     await client.getKundli({ datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6, longitude: 77.2 });
-    expect(seen[0].timeout).toBe(60_000);
+    expect(seen[0].timeout).toBe(120_000);
   });
 
   test('a call that times out raises TimeoutError once its retries are spent', async () => {

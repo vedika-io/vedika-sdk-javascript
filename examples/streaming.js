@@ -40,8 +40,7 @@ async function main() {
     // Stream the response
     for await (const chunk of client.askQuestionStream({
       question,
-      birthDetails,
-      language: 'en'
+      birthDetails
     })) {
       // Print each chunk as it arrives
       process.stdout.write(chunk);

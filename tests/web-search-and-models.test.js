@@ -37,7 +37,7 @@ const questions = ['What time does the temple open today?', 'aaj mandir kb khule
 test.each(questions)('a question can search the web: %s', async (question) => {
   await withServer([{ json: { success: true, response: 'At 4.', webSearch: searched } }], async (client, requests) => {
     const answer = await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', webSearch: true });
-    expect(requests[0].body).toEqual({ question, birthDetails, language: 'en', speed: 'pro-ultra', webSearch: true });
+    expect(requests[0].body).toEqual({ question, birthDetails, speed: 'pro-ultra', webSearch: true });
     expect(answer.webSearch).toEqual(searched);
   });
 });
@@ -51,11 +51,11 @@ test('your own instructions go out as written, and an empty one is still sent', 
     await client.askQuestion({ question: 'q', birthDetails, systemPrompt: '', webSearch: false });
     await client.askQuestion({ question: 'q', birthDetails });
     expect(requests[0].body).toEqual({
-      question: 'q', birthDetails, language: 'en', systemPrompt: 'Answer in two lines.', promptSystem: 'kp',
+      question: 'q', birthDetails, systemPrompt: 'Answer in two lines.', promptSystem: 'kp',
       responseFormat: 'json_schema', responseSchema,
     });
-    expect(requests[1].body).toEqual({ question: 'q', birthDetails, language: 'en', systemPrompt: '', webSearch: false });
-    expect(requests[2].body).toEqual({ question: 'q', birthDetails, language: 'en' });
+    expect(requests[1].body).toEqual({ question: 'q', birthDetails, systemPrompt: '', webSearch: false });
+    expect(requests[2].body).toEqual({ question: 'q', birthDetails });
   });
 });
 
@@ -84,7 +84,7 @@ test('a stream sends every field of a question and names what the search found',
     const final = await open.finalAnswer((event) => { types.push(event.type); printed += event.text ?? ''; });
     expect(requests[0].path).toBe('/api/v1/astrology/query/stream');
     expect(requests[0].body).toEqual({
-      question: 'q', birthDetails, language: 'en', speed: 'pro-ultra', webSearch: true, thinkingSummary: true, system: 'kp',
+      question: 'q', birthDetails, speed: 'pro-ultra', webSearch: true, thinkingSummary: true, system: 'kp',
       partnerBirthDetails: birthDetails, includeRemedies: false, category: 'career', systemPrompt: 'Be brief.', promptSystem: 'kp',
     });
     expect(types).not.toContain('unknown');
@@ -124,7 +124,7 @@ test('a count sends the question as askQuestion would, and is tried again becaus
     expect(count).toMatchObject({ inputTokens: 812, savedChatMessages: 6 });
     expect(requests.map((r) => r.path)).toEqual(['/api/v1/models/count-tokens', '/api/v1/models/count-tokens']);
     expect(requests[1].body).toEqual({
-      question: 'मेरा करियर?', language: 'en', speed: 'pro-ultra', conversationId: 'conv_1', systemPrompt: 'Be brief.',
+      question: 'मेरा करियर?', speed: 'pro-ultra', conversationId: 'conv_1', systemPrompt: 'Be brief.',
     });
   });
 });

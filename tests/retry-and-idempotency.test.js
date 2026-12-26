@@ -4,11 +4,9 @@ const { VedikaClient } = require('../dist');
 // constructor never used it — every call was single-shot regardless of the
 // option. These tests pin the actual retry behavior now that it's wired up.
 //
-// Mutating requests and billed Vastu GETs both need an `Idempotency-Key` the
-// server dedupes a retried charge on (vedika-v2/src/factory.rs
-// `v2_idempotency_header`). The key must stay IDENTICAL across attempts —
-// that's the property that prevents a double charge — so these tests assert
-// on it directly, not just on the retry count.
+// Every request needs an `Idempotency-Key` the server charges once. The key must
+// stay IDENTICAL across attempts — that's the property that prevents a double
+// charge — so these tests assert on it directly, not just on the retry count.
 
 // Drive the REAL axios pipeline (request interceptor attaches the key,
 // response error interceptor decides whether to retry) via a custom adapter,
@@ -179,14 +177,13 @@ describe('paid Vastu GET request identity', () => {
       expect(attempts).toBe(2);
     });
 
-  test('does not add keys to unrelated or unknown GET routes', async () => {
+  test('a free GET carries a key too, which the API ignores', async () => {
     const client = new VedikaClient({ apiKey: 'vk_test_x' });
     installAdapter(client, async (config) => {
-      expect(config.headers['Idempotency-Key']).toBeUndefined();
+      expect(config.headers['Idempotency-Key']).toBeTruthy();
       return { data: { ok: true } };
     });
-    for (const path of ['/health', '/sandbox/vastu/reference/directions/8', '/v2/vastu/reference/unknown', '/v2/vastu/audit/floor-plan', ...['/v2/vastu/', '/v2/astrology/vastu/'].flatMap(prefix =>
-      ['rules/versions', 'jobs/vjob_123', 'jobs/vjob_123/results'].map(operation => prefix + operation))]) {
+    for (const path of ['/health', '/sandbox/vastu/reference/directions/8', '/v2/vastu/rules/versions', '/v2/vastu/jobs/vjob_123']) {
       await client.client.get(path);
     }
   });

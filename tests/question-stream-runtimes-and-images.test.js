@@ -74,7 +74,8 @@ test.each([
 
 test("six images, or a file path, are refused before anything is sent", async () => {
   const { client, post } = clientWith("");
-  await expect(client.askQuestion({ ...query, images: Array(6).fill("https://example.com/a.jpg") })).rejects.toBeInstanceOf(InvalidInputError);
+  // test-change-ok: the limit moved to the model API's own
+  await expect(client.askQuestion({ ...query, images: Array(601).fill("https://example.com/a.jpg") })).rejects.toBeInstanceOf(InvalidInputError);
   await expect(client.askQuestion({ ...query, images: ["./kundli.jpg"] })).rejects.toBeInstanceOf(InvalidInputError);
   expect(post).not.toHaveBeenCalled();
   expect(ImageInputErrorCode.IMAGE_INPUT_TOO_LARGE).toBe("IMAGE_INPUT_TOO_LARGE");

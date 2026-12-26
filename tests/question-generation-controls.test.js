@@ -53,7 +53,6 @@ describe('askQuestion sends the tier and answer-length controls', () => {
       expect(requests[0].body).toEqual({
         question: 'What are my career prospects?',
         birthDetails,
-        language: 'en',
         speed: 'pro-ultra',
         detail: 'brief',
         maxTokens: 600,
@@ -71,7 +70,7 @@ describe('askQuestion sends the tier and answer-length controls', () => {
         expect(requests[index].body.question).toBe(question);
       }
       await client.askQuestion({ question: 'q', birthDetails, detail: 'brief' });
-      expect(requests[4].body).toEqual({ question: 'q', birthDetails, language: 'en', detail: 'brief' });
+      expect(requests[4].body).toEqual({ question: 'q', birthDetails, detail: 'brief' });
     });
   });
 
@@ -80,9 +79,9 @@ describe('askQuestion sends the tier and answer-length controls', () => {
       await client.askQuestion({ question: 'q', birthDetails, speed: 'standard', version: '2', seed: 0, stop: 'END', detail: 'detailed' });
       await client.askQuestion({ question: 'q', birthDetails, version: '2.5', seed: 42 });
       expect(requests[0].body).toEqual({
-        question: 'q', birthDetails, language: 'en', speed: 'standard', version: '2', detail: 'detailed', stop: 'END', seed: 0,
+        question: 'q', birthDetails, speed: 'standard', version: '2', detail: 'detailed', stop: 'END', seed: 0,
       });
-      expect(requests[1].body).toEqual({ question: 'q', birthDetails, language: 'en', version: '2.5', seed: 42 });
+      expect(requests[1].body).toEqual({ question: 'q', birthDetails, version: '2.5', seed: 42 });
     });
   });
 
@@ -100,7 +99,7 @@ describe('askQuestion sends the tier and answer-length controls', () => {
       await client.askQuestion({ question: 'q', birthDetails });
       await client.askQuestion({ question: 'q', birthDetails, speed: undefined, version: undefined, detail: undefined, maxTokens: undefined, stop: undefined, seed: undefined });
       for (const request of requests) {
-        expect(request.body).toEqual({ question: 'q', birthDetails, language: 'en' });
+        expect(request.body).toEqual({ question: 'q', birthDetails });
       }
     });
   });
@@ -112,7 +111,7 @@ describe('askQuestion sends the tier and answer-length controls', () => {
         responseFormat: 'json', speed: 'pro-ultra', maxTokens: 800,
       });
       expect(requests[0].body).toEqual({
-        question: 'q', birthDetails, language: 'en', system: 'kp', conversationId: 'conv_1', includeRemedies: false,
+        question: 'q', birthDetails, system: 'kp', conversationId: 'conv_1', includeRemedies: false,
         category: 'career', responseFormat: 'json', speed: 'pro-ultra', maxTokens: 800,
       });
     });
@@ -126,10 +125,10 @@ describe('askVastuReport sends the same controls', () => {
       await client.askVastuReport({ question: 'What first?', report, speed: 'pro-ultra', detail: 'brief', maxTokens: 500, stop: 'END' });
       await client.askVastuReport({ question: 'And then?', conversationId: 'conv_9', speed: 'standard', version: '2.5', seed: 7 });
       expect(requests[0].body).toEqual({
-        question: 'What first?', language: 'en', vastuContext: { report }, speed: 'pro-ultra', detail: 'brief', maxTokens: 500, stop: 'END',
+        question: 'What first?', vastuContext: { report }, speed: 'pro-ultra', detail: 'brief', maxTokens: 500, stop: 'END',
       });
       expect(requests[1].body).toEqual({
-        question: 'And then?', language: 'en', conversationId: 'conv_9', speed: 'standard', version: '2.5', seed: 7,
+        question: 'And then?', conversationId: 'conv_9', speed: 'standard', version: '2.5', seed: 7,
       });
     });
   });
@@ -138,7 +137,7 @@ describe('askVastuReport sends the same controls', () => {
     await withServer(json(answer), async (client, requests) => {
       const report = { method: 'audit' };
       await client.askVastuReport({ question: 'q', report });
-      expect(requests[0].body).toEqual({ question: 'q', language: 'en', vastuContext: { report } });
+      expect(requests[0].body).toEqual({ question: 'q', vastuContext: { report } });
     });
   });
 });
@@ -158,7 +157,7 @@ describe('askQuestionStream sends the same controls', () => {
       expect(chunks).toEqual(['{"success":true}']);
       expect(requests[0].path).toBe('/api/v1/astrology/query/stream');
       expect(requests[0].body).toEqual({
-        question: 'q', birthDetails, language: 'en', speed: 'pro-ultra', detail: 'detailed', maxTokens: 1200, stop: ['END'],
+        question: 'q', birthDetails, speed: 'pro-ultra', detail: 'detailed', maxTokens: 1200, stop: ['END'],
       });
     });
   });
@@ -166,7 +165,7 @@ describe('askQuestionStream sends the same controls', () => {
   test('a streamed question with no controls sends none', async () => {
     await withServer(sse, async (client, requests) => {
       for await (const chunk of client.askQuestionStream({ question: 'q', birthDetails })) void chunk;
-      expect(requests[0].body).toEqual({ question: 'q', birthDetails, language: 'en' });
+      expect(requests[0].body).toEqual({ question: 'q', birthDetails });
     });
   });
 });

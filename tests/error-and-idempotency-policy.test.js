@@ -1,11 +1,10 @@
 const sdk = require('../dist');
 const { VedikaClient } = sdk;
 
-// The API accepts an idempotency key only on certified operations (live OpenAPI
-// lists Idempotency-Key / X-Idempotency-Key on them) and on the Vastu family.
-// Anywhere else on /v2 a key, or a caller-sent X-Request-Id, is answered 422
-// IDEMPOTENCY_NOT_SUPPORTED. These tests pin the client to that contract, and to
-// the error rules: 402 typed and never retried, 429 judged by body `code`.
+// Every billed route takes a caller retry key (`Idempotency-Key`), and a resend
+// under the same key is charged once. So the client puts a key on every request
+// except the Vastu scan operations, and a resend keeps it. These tests pin that,
+// and the error rules: 402 typed and never retried, 429 judged by body `code`.
 
 function lower(headers) {
   const out = {};
@@ -51,51 +50,64 @@ function newClient(options) {
   return { client, sleeps };
 }
 
-describe('a key is attached only where the API accepts one', () => {
+describe('every request carries one retry key', () => {
   test.each([
     ['POST', '/v2/astrology/kundli'],
     ['POST', '/v2/astrology/dasha-periods'],
-    ['POST', '/v2/astrology/prediction/daily'],
-    ['POST', '/v2/astrology/numerology/complete'],
     ['POST', '/v2/western/synastry'],
     ['GET', '/v2/astrology/panchang'],
     ['GET', '/v2/astrology/muhurta-today'],
+    ['GET', '/v2/calculators/flames/Asha/Ravi'],
+    ['POST', '/v2/astrology/karana'],
+    ['POST', '/v2/reports/prebuilt/generate'],
+    ['POST', '/api/v1/astrology/query'],
     ['POST', '/api/v1/chart'],
-    ['POST', '/api/v1/compatibility'],
+    ['PUT', '/v2/astrology/kundli'],
+    ['PATCH', '/v2/astrology/kundli'],
     ['DELETE', '/api/v1/conversations/abc'],
-  ])('%s %s carries no idempotency header and no X-Request-Id', async (method, path) => {
+  ])('%s %s carries Idempotency-Key and no other identity header', async (method, path) => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: { ok: true } }));
     await client.request(method, path, method === 'POST' ? { body: {} } : {});
-    expect(identityHeaders(seen[0])).toEqual([]);
+    expect(identityHeaders(seen[0])).toEqual(['idempotency-key']);
+    expect(lower(seen[0].headers)['idempotency-key']).toBeTruthy();
   });
 
-  test('named calculator methods send no key', async () => {
+  test('named calculator methods send a new key for each call', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: { success: true, data: { ok: 1 } } }));
     await client.getKundli({ datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6, longitude: 77.2 });
+    await client.getKundli({ datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6, longitude: 77.2 });
     await client.getPanchang({ date: '2026-10-06' });
     await client.checkCompatibility({ person1: {}, person2: {} });
-    await client.getBirthChart({ datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6, longitude: 77.2 });
-    for (const config of seen) expect(identityHeaders(config)).toEqual([]);
+    const keys = seen.map((c) => lower(c.headers)['idempotency-key']);
+    expect(keys.every(Boolean)).toBe(true);
+    expect(new Set(keys).size).toBe(4);
   });
 
-  test.each([
-    ['POST', '/v2/astrology/karana', ['x-idempotency-key']],
-    ['POST', '/v2/astrology/tithi', ['x-idempotency-key']],
-    ['POST', '/v2/astrology/numerology/address', ['idempotency-key']],
-    ['POST', '/v2/reports/prebuilt/generate', ['idempotency-key']],
-    ['GET', '/v2/calculators/flames/Asha/Ravi', ['x-idempotency-key']],
-    ['GET', '/v2/lifestyle/zodiac-food/aries', ['idempotency-key']],
-    ['POST', '/api/v1/astrology/query', ['idempotency-key', 'x-idempotency-key']],
-  ])('certified %s %s gets the documented header', async (method, path, expected) => {
+  test('a key the caller put in the body is repeated in the header, not replaced', async () => {
+    const { client } = newClient({ maxRetries: 1 });
+    const seen = installAdapter(client, async (_c, n) => (n < 2 ? { status: 503 } : { data: { ok: true } }));
+    await client.request('POST', '/v2/reports/prebuilt/generate', { body: { idempotencyKey: 'order-123' } });
+    expect(seen.map((c) => lower(c.headers)['idempotency-key'])).toEqual(['order-123', 'order-123']);
+  });
+
+  test('a body key no header can carry gets no second key and is not resent', async () => {
+    const { client } = newClient({ maxRetries: 3 });
+    const seen = installAdapter(client, async () => ({ status: 503 }));
+    await expect(client.request('POST', '/v2/astrology/kundli', { body: { idempotency_key: 'आदेश-१२३' } }))
+      .rejects.toMatchObject({ name: 'ServerError' });
+    expect(seen).toHaveLength(1);
+    expect(identityHeaders(seen[0])).toEqual([]);
+  });
+
+  test.each(['Idempotency-Key', 'X-Idempotency-Key', 'X-Request-Id'])('a caller header %s is the only identity sent', async (name) => {
     const { client } = newClient();
+    client.client.defaults.headers.common[name] = 'caller-key';
     const seen = installAdapter(client, async () => ({ data: { ok: true } }));
-    await client.request(method, path, method === 'POST' ? { body: {} } : {});
-    expect(identityHeaders(seen[0]).sort()).toEqual([...expected].sort());
-    const values = new Set(identityHeaders(seen[0]).map((k) => lower(seen[0].headers)[k]));
-    expect(values.size).toBe(1);
-    expect([...values][0]).toBeTruthy();
+    await client.request('POST', '/v2/astrology/kundli', { body: {} });
+    expect(identityHeaders(seen[0])).toEqual([name.toLowerCase()]);
+    expect(lower(seen[0].headers)[name.toLowerCase()]).toBe('caller-key');
   });
 
   test('askQuestion keeps a stable key across a retried 503', async () => {
@@ -108,7 +120,7 @@ describe('a key is attached only where the API accepts one', () => {
     expect(new Set(keys).size).toBe(1);
   });
 
-  test('Vastu operations are still keyed', async () => {
+  test('Vastu operations are keyed', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: { ok: true } }));
     await client.vastu('score/overall', { zone: 'north' });
@@ -119,32 +131,35 @@ describe('a key is attached only where the API accepts one', () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ data: { ok: true } }));
     await client.post('/v2/astrology/karana', {}, { idempotencyKey: 'my-key-1' });
-    expect(lower(seen[0].headers)['x-idempotency-key']).toBeUndefined();
+    expect(identityHeaders(seen[0])).toEqual(['idempotency-key']);
     expect(lower(seen[0].headers)['idempotency-key']).toBe('my-key-1');
   });
 });
 
-describe('retry safety without a key', () => {
-  test('an unkeyed billed POST is not retried on 503', async () => {
-    const { client, sleeps } = newClient({ maxRetries: 3 });
-    const seen = installAdapter(client, async () => ({ status: 503 }));
-    await expect(client.getKundli({ latitude: 1, longitude: 2 })).rejects.toMatchObject({ name: 'ServerError', statusCode: 503 });
-    expect(seen).toHaveLength(1);
-    expect(sleeps).toEqual([]);
-  });
-
-  test('an unkeyed billed POST is not retried after a dropped connection', async () => {
+describe('a billed call is retried under one key', () => {
+  test.each([
+    ['a 502', { status: 502 }],
+    ['a 503', { status: 503 }],
+    ['a 504', { status: 504 }],
+    ['a dropped connection', { networkError: true }],
+  ])('a billed POST is resent after %s with the same key', async (_name, failure) => {
     const { client } = newClient({ maxRetries: 3 });
-    const seen = installAdapter(client, async () => ({ networkError: true }));
-    await expect(client.getKundli({ latitude: 1, longitude: 2 })).rejects.toMatchObject({ name: 'NetworkError' });
-    expect(seen).toHaveLength(1);
+    const seen = installAdapter(client, async (_c, n) => (n < 2 ? failure : { data: { ok: true } }));
+    await expect(client.getKundli({ latitude: 1, longitude: 2 })).resolves.toEqual({ ok: true });
+    const keys = seen.map((c) => lower(c.headers)['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 
-  test('a GET is retried on 503', async () => {
+  test('a billed GET is resent after a 503 with the same key', async () => {
     const { client } = newClient({ maxRetries: 2 });
     const seen = installAdapter(client, async (_c, n) => (n < 2 ? { status: 503 } : { data: { ok: true } }));
     await expect(client.getPanchang({ date: '2026-10-06' })).resolves.toEqual({ ok: true });
-    expect(seen).toHaveLength(2);
+    const keys = seen.map((c) => lower(c.headers)['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 });
 
@@ -239,15 +254,17 @@ describe('429 is read from the body code, not the headers', () => {
     expect(sleeps).toEqual([]);
   });
 
-  test('an unkeyed billed POST retries only on RATE_LIMIT_EXCEEDED', async () => {
+  test('a call with no usable header key retries a 429 only on RATE_LIMIT_EXCEEDED', async () => {
+    const body = { idempotencyKey: 'आदेश-१२३' };
     const limited = newClient({ maxRetries: 1 });
     const seenLimited = installAdapter(limited.client, async (_c, n) => (n === 1 ? { status: 429, data: { code: 'RATE_LIMIT_EXCEEDED', retryAfter: 1 } } : { data: { ok: true } }));
-    await expect(limited.client.getKundli({ latitude: 1, longitude: 2 })).resolves.toEqual({ ok: true });
+    await expect(limited.client.request('POST', '/v2/astrology/kundli', { body })).resolves.toEqual({ ok: true });
     expect(seenLimited).toHaveLength(2);
+    expect(identityHeaders(seenLimited[1])).toEqual([]);
 
     const unknown = newClient({ maxRetries: 3 });
     const seenUnknown = installAdapter(unknown.client, async () => ({ status: 429, data: { code: 'SOMETHING_NEW' } }));
-    await expect(unknown.client.getKundli({ latitude: 1, longitude: 2 })).rejects.toBeInstanceOf(sdk.RateLimitError);
+    await expect(unknown.client.request('POST', '/v2/astrology/kundli', { body })).rejects.toBeInstanceOf(sdk.RateLimitError);
     expect(seenUnknown).toHaveLength(1);
   });
 
@@ -275,50 +292,8 @@ describe('429 is read from the body code, not the headers', () => {
   });
 });
 
-describe('422 IDEMPOTENCY_NOT_SUPPORTED', () => {
-  const refusal = {
-    success: false,
-    error: 'Idempotency key is not supported for this endpoint.',
-    message: 'Remove the idempotency header and retry; no charge was attempted.',
-    code: 'IDEMPOTENCY_NOT_SUPPORTED',
-  };
-
-  test('resends once without the key, and does not key that route again', async () => {
-    const { client } = newClient({ maxRetries: 0 });
-    const seen = installAdapter(client, async (config) => (identityHeaders(config).length ? { status: 422, data: refusal } : { data: { ok: true } }));
-
-    await expect(client.post('/v2/astrology/kundli', { latitude: 1 }, { idempotencyKey: 'caller-key' })).resolves.toEqual({ ok: true });
-    expect(seen).toHaveLength(2);
-    expect(identityHeaders(seen[0])).toEqual(['idempotency-key']);
-    expect(identityHeaders(seen[1])).toEqual([]);
-
-    // Remembered: the same route is sent without a key from the start.
-    await client.post('/v2/astrology/kundli', { latitude: 1 }, { idempotencyKey: 'another-key' });
-    expect(seen).toHaveLength(4);
-    expect(identityHeaders(seen[2])).toEqual(['idempotency-key']);
-    expect(identityHeaders(seen[3])).toEqual([]);
-  });
-
-  test('a certified route that answers 422 stops being auto-keyed', async () => {
-    const { client } = newClient();
-    const seen = installAdapter(client, async (config) => (identityHeaders(config).length ? { status: 422, data: refusal } : { data: { ok: true } }));
-    await client.request('POST', '/v2/astrology/karana', { body: {} });
-    expect(seen).toHaveLength(2);
-    await client.request('POST', '/v2/astrology/karana', { body: {} });
-    expect(seen).toHaveLength(3);
-    expect(identityHeaders(seen[2])).toEqual([]);
-  });
-
-  test('a second 422 is surfaced as ValidationError with its code', async () => {
-    const { client } = newClient();
-    const seen = installAdapter(client, async () => ({ status: 422, data: refusal }));
-    const error = await client.post('/v2/astrology/kundli', {}, { idempotencyKey: 'k' }).catch((e) => e);
-    expect(error).toBeInstanceOf(sdk.ValidationError);
-    expect(error.code).toBe('IDEMPOTENCY_NOT_SUPPORTED');
-    expect(seen).toHaveLength(2);
-  });
-
-  test('other 422s are not retried', async () => {
+describe('422 is never retried', () => {
+  test('a reused key is surfaced with its code', async () => {
     const { client } = newClient();
     const seen = installAdapter(client, async () => ({ status: 422, data: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'reused' } }));
     const error = await client.post('/v2/astrology/kundli', {}, { idempotencyKey: 'k' }).catch((e) => e);

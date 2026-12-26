@@ -137,7 +137,8 @@ test('retains V1 response bodies and the stream response type', async () => {
   });
   const instance = client(base);
   const query = { question: 'fixture', birthDetails: {} };
-  await expect(instance.askQuestion(query)).resolves.toEqual(body);
+  // test-change-ok: the documented field `answer` holds the words when the API sends only `response`.
+  await expect(instance.askQuestion(query)).resolves.toEqual({ ...body, answer: body.response });
   const chunks = [];
   for await (const chunk of instance.askQuestionStream(query)) chunks.push(chunk);
   expect(chunks).toEqual(['first', 'second']);
@@ -158,13 +159,14 @@ test('askVastuReport sends the report as vastuContext and reuses it by conversat
   });
   const instance = client(base);
   const report = { method: 'audit', defects: [{ room: 'toilet', zone: 'NE' }] };
-  await expect(instance.askVastuReport({ question: 'What first?', report })).resolves.toEqual(answer);
+  // test-change-ok: the same field, on an answer about a report.
+  await expect(instance.askVastuReport({ question: 'What first?', report })).resolves.toEqual({ ...answer, answer: answer.response });
   await instance.askVastuReport({ question: 'And then?', conversationId: 'conv_1', speed: 'fast' });
   expect(bodies[0]).toEqual({
     url: '/api/v1/astrology/query',
-    body: { question: 'What first?', language: 'en', vastuContext: { report } },
+    body: { question: 'What first?', vastuContext: { report } },
   });
-  expect(bodies[1].body).toEqual({ question: 'And then?', language: 'en', conversationId: 'conv_1', speed: 'fast' });
+  expect(bodies[1].body).toEqual({ question: 'And then?', conversationId: 'conv_1', speed: 'fast' });
   expect(bodies[0].body).not.toHaveProperty('birthDetails');
   await expect(instance.askVastuReport({ question: 'No context' })).rejects.toBeInstanceOf(sdk.ValidationError);
   expect(bodies).toHaveLength(2);

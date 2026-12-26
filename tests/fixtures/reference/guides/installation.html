@@ -23,7 +23,7 @@
     <meta property="og:url" content="https://vedika.io/docs/sdk/installation">
     <meta property="og:title" content="JavaScript SDK Installation | Vedika API">
     <meta property="og:description" content="Install the official Vedika JavaScript SDK via npm. Get started with astrology API integration in minutes.">
-    <meta property="og:image" content="https://vedika.io/images/og-sdk.png">
+    <meta property="og:image" content="https://vedika.io/og-preview.png">
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image">
@@ -38,8 +38,9 @@
 
     <!-- Fonts & Styles -->
     <link rel="stylesheet" href="/css/tailwind.min.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" integrity="sha512-vswe+cgvic/XBoF1OcM/TeJ2FW0OofqAVdCZiEYkd6dwGXthvkSFWOoGGJgS2CW70VK5dQM5Oh+7ne47s74VTg==" crossorigin="anonymous">
+    <style>.fa,.fas,.far,.fab,.fa-solid,.fa-regular,.fa-brands{display:inline-block;line-height:1}.fa::before,.fas::before,.far::before,.fab::before,.fa-solid::before,.fa-regular::before,.fa-brands::before{content:"\2003"}</style>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="/css/vk-code.css?v=20261223">
     <link rel="stylesheet" href="/docs/css/docs.css">
 
     <style>
@@ -48,7 +49,7 @@
         .code-header span { color: #a0aec0; font-size: 0.875rem; }
     </style>
 <meta name="ai-training-opt-out" content="false">
-<meta name="ai-summary" content="JavaScript SDK Installation: Install the official Vedika JavaScript SDK via npm. Get started with astrology API integration in minutes. Part of Vedika API (vedika.io) — 1,143 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
+<meta name="ai-summary" content="JavaScript SDK Installation: Install the official Vedika JavaScript SDK via npm. Get started with astrology API integration in minutes. Part of Vedika API (vedika.io) — 1,144 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
 <link rel="alternate" hreflang="x-default" href="https://vedika.io/docs/sdk/installation">
 <link rel="alternate" hreflang="en" href="https://vedika.io/docs/sdk/installation">
 
@@ -69,13 +70,32 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,300..600&family=DM+Sans:opsz,wght@9..40,400..700&family=Fragment+Mono&display=swap"><link rel="stylesheet" href="/css/docs-shell.css?v=20261021c"><script src="/js/docs-theme-init.js?v=20261021c"></script><script src="/js/docs-shell.js?v=20261021c" defer></script></head>
 <body class="bg-gray-50">
 <!-- VK-CHROME-HEADER:START -->
-<script>/* Ground probe. Head CSS is applied before body parsing, so the computed
-background is already correct here and the bar never flashes the wrong theme.
-Walks up from body because several pages paint the ground on a wrapper. */
-(function(){try{/* App shells hide the marketing footer. Marked on <html> from the
-path, NOT on <body>: dashboard.html runs a portal-session guard that rewrites the
-document and strips every body attribute, so a body marker silently disappears. */
-if(/^\/(dashboard|admin|analytics|logs|console|enterprise-dashboard)/.test(location.pathname))
+<script>(function(){var r=document.documentElement;if(r.hasAttribute('data-vk-theme'))return;try{
+var t=null,vkThemeKeys=['vk-theme','docs-theme','vb-theme'];try{for(var j=0;j<vkThemeKeys.length&&!t;j++)t=localStorage.getItem(vkThemeKeys[j]);}catch(_){}
+if(t!=='light'&&t!=='dark')t='dark';if(/^\/experience(\.html)?\/?$/.test(location.pathname))t='dark';
+var D=/prefers-color-scheme:\s*dark/i,L=/prefers-color-scheme:\s*light/i,m=window.__vkThemeMedia=window.__vkThemeMedia||new Map();
+function walk(l){for(var i=0;l&&i<l.length;i++){var x=l[i];if(x.media&&x.cssRules&&!m.has(x)){var s=x.media.mediaText;if(D.test(s)||L.test(s))m.set(x,s);}
+if(x.cssRules)walk(x.cssRules);if(x.styleSheet)try{walk(x.styleSheet.cssRules);}catch(_){}}}
+for(var i=0;i<document.styleSheets.length;i++)try{walk(document.styleSheets[i].cssRules);}catch(_){}
+function own(v){r.setAttribute('data-theme',v);if(r.hasAttribute('data-docs-theme'))r.setAttribute('data-docs-theme',v);
+if(r.getAttribute('data-vk-grounds')==='both'){if(v==='dark')r.setAttribute('data-vkc-theme','dark');else r.removeAttribute('data-vkc-theme');}
+m.forEach(function(s,x){var on=D.test(s)===(v==='dark'),n=s.replace(/\(\s*prefers-color-scheme:\s*(dark|light)\s*\)/ig,on?'(min-width: 0px)':'(max-width: 0px)');if(x.media.mediaText!==n)x.media.mediaText=n;});}
+function lum(c){var q=c&&c.match(/rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?/);return q?{l:0.2126*q[1]+0.7152*q[2]+0.0722*q[3],a:q[4]===undefined?1:+q[4]}:null;}
+function ground(){var n=[document.body,r];for(var i=0;i<2;i++){var s=n[i]&&getComputedStyle(n[i]);if(!s)continue;
+var g=(s.backgroundImage.match(/rgba?\([^)]+\)/g)||[]).map(lum);if(g.length>1&&/^linear-gradient/.test(s.backgroundImage)&&g.every(function(x){return x&&x.a>0.9&&x.l<90;}))return 'dark';
+var c=lum(s.backgroundColor);if(c&&c.a>0.5)return c.l<90?'dark':'light';}return 'light';}
+own(t);var b=ground();
+if(b!==t){own(b);b=ground();r.setAttribute('data-vk-turned',t);var st=document.createElement('style');st.id='vk-theme-now';
+st.textContent='html[data-vk-turned]{filter:invert(1) hue-rotate(180deg);background-color:#fff;min-height:100%}html[data-vk-turned="light"]{background-color:#0d0d0f}'+
+'html[data-vk-turned="dark"]>body::after{content:"";position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;width:auto;height:auto;background:#f2f2f0;mix-blend-mode:darken;opacity:1;transform:none;filter:none}'+
+'html[data-vk-turned] :is([data-vk-turn="keep"],video,iframe,[data-vk-picture],img:not([data-vk-turn])){filter:invert(1) hue-rotate(180deg)}'+
+'html[data-vk-turned] :is([data-vk-turn="keep"],[data-vk-picture]) :is([data-vk-turn="keep"],video,iframe,[data-vk-picture],img){filter:none}'+
+'@media print{html[data-vk-turned],html[data-vk-turned] *{filter:none!important}html[data-vk-turned]>body::after{content:none;display:none}}';
+document.head.appendChild(st);}
+if(b==='dark')r.setAttribute('data-vkc-theme','dark');r.setAttribute('data-vk-theme',t);r.style.colorScheme=b;
+var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute('content',t==='dark'?'#0d0d0f':'#ffffff');
+}catch(_){}})();
+(function(){try{if(/^\/(dashboard|admin|analytics|logs|console|enterprise-dashboard)/.test(location.pathname))
 document.documentElement.setAttribute('data-vk-app','');}catch(_){}
 try{var e=document.body,n=8,c;while(e&&n--){c=getComputedStyle(e).backgroundColor;
 var m=c&&c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);

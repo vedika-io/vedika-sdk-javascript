@@ -69,7 +69,8 @@ test('quickstart preserves the actual V1 chart envelope over the SDK transport',
   try {
     const client = new sdk.VedikaClient({ apiKey: ['synthetic', 'guide', 'key'].join('-'), baseUrl: `http://127.0.0.1:${server.address().port}`, maxRetries: 0 });
     const context = run(`${samples('quickstart')[2]}\nexports.readBirthChart = readBirthChart;`);
-    expect(await context.exports.readBirthChart(client)).toEqual(wire);
+    // The reply's own envelope stays, with the typed names (ascendant, planets, houses) beside it.
+    expect(await context.exports.readBirthChart(client)).toMatchObject(wire);
     expect(seen).toEqual(['/api/v1/chart']);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

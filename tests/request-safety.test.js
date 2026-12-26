@@ -7,8 +7,9 @@ const { VedikaClient, ValidationError } = require('../dist');
 async function recorder() {
   const seen = [];
   const server = http.createServer((req, res) => {
-    seen.push({ method: req.method, url: req.url });
-    req.resume();
+    const call = { method: req.method, url: req.url, body: '' };
+    seen.push(call);
+    req.on('data', (part) => { call.body += part; });
     req.on('end', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true, data: {} }));
@@ -47,6 +48,8 @@ const BIRTH = { datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6, longitude
 // Every method that puts a single value into the path.
 const SINGLE = {
   deleteConversation: (c, v) => c.deleteConversation(v),
+  extendConversation: (c, v) => c.extendConversation(v),
+  compactConversation: (c, v) => c.compactConversation(v),
   horoscopeSign: (c, v) => c.getHoroscope(v),
   horoscopePeriod: (c, v) => c.getHoroscope('aries', { period: v }),
   westernHoroscopeSign: (c, v) => c.getHoroscope(v, { system: 'western' }),
@@ -112,6 +115,19 @@ test.each([['a?x=1', 'a%3Fx=1'], ['a#b', 'a%23b'], ['%2e%2e', '%252e%252e']])(
     await client.deleteConversation(value);
     expect(origin.seen.map((r) => r.url)).toEqual([`/api/v1/conversations/${encoded}`]);
   });
+
+// The API refuses an extension with no JSON body (400 INVALID_JSON).
+test.each([[undefined, 24], [72, 72]])('a chat is kept for %p hours more', async (hours, sent) => {
+  await client.extendConversation('conv_1', hours);
+  expect(origin.seen).toHaveLength(1);
+  expect(origin.seen[0]).toMatchObject({ method: 'POST', url: '/api/v1/conversations/conv_1/extend' });
+  expect(JSON.parse(origin.seen[0].body)).toEqual({ hours: sent });
+});
+
+test('a chat is made smaller on its own address', async () => {
+  await client.compactConversation('conv_1');
+  expect(origin.seen).toMatchObject([{ method: 'POST', url: '/api/v1/conversations/conv_1/compact' }]);
+});
 
 test('a loopback call ignores an environment proxy', async () => {
   const proxy = await recorder();

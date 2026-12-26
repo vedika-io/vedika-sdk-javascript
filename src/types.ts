@@ -4,7 +4,9 @@
  */
 
 import type { AnswerToolExtras, AnswerToolFields } from './agent-tools';
+import type { QuestionFile, QuestionFileBlock } from './question-files';
 import type { QuestionImage } from './question-images';
+import type { AskUser } from './stream-events';
 
 /**
  * Birth details for astrological calculations
@@ -68,6 +70,8 @@ export interface QuestionResponse extends AnswerToolExtras {
   vastuContext?: VastuReportContext;
   /** What the web search found and cost. Present when the question set `webSearch: true`. */
   webSearch?: AnswerWebSearch;
+  /** Set when the model asked the person a question instead of finishing. Send the pick as the next question. */
+  askUser?: AskUser;
   /**
    * Delivery and completion details of this answer: how it ended
    * (`finishReason`, `truncated`) and whether it is a reduced answer
@@ -252,7 +256,7 @@ export type VoiceTier = 'vedika-voice-turbo' | 'vedika-voice-expressive' | (stri
  * Voice query parameters (multipart upload).
  */
 export interface VoiceQuery {
-  /** Audio file — supported: wav, mp3, mp4, m4a, webm, ogg (max 20 MB) */
+  /** Audio file — supported: wav, mp3, mp4, m4a, webm, ogg (about 4.7 MB compressed, 18.8 MB WAV) */
   audio: Blob | Buffer | ArrayBuffer;
   /**
    * Voice tier identifier from the current API catalog.
@@ -283,7 +287,7 @@ export interface VoiceQuery {
 export interface Planet {
   name: string;
   longitude: number;
-  latitude: number;
+  latitude?: number;
   sign: string;
   house: number;
   nakshatra: string;
@@ -296,7 +300,7 @@ export interface Planet {
 export interface House {
   number: number;
   sign: string;
-  degree: number;
+  degree?: number;
   lord: string;
 }
 
@@ -373,12 +377,12 @@ export interface CompatibilityResponse {
 export interface Yoga {
   name: string;
   description: string;
-  strength: 'Strong' | 'Moderate' | 'Weak';
+  strength: string;
   effects?: string[];
 }
 
 /**
- * Yoga detection results (300+ yogas)
+ * Jaimini rajayogas found in a chart. The list is often empty.
  */
 export interface YogaResponse {
   /** List of detected yogas */
@@ -395,11 +399,13 @@ export interface YogaResponse {
  * Information about a specific dosha
  */
 export interface DoshaInfo {
-  present: boolean;
+  present: boolean | null;
   type?: string;
-  severity?: 'High' | 'Medium' | 'Low';
+  severity?: string;
   description?: string;
   remedies?: string[];
+  /** True when the chart has the dosha and the classical exceptions cancel it. */
+  cancelled?: boolean;
 }
 
 /**
@@ -481,13 +487,13 @@ export interface VedikaClientOptions {
    * your own gateway, proxy them server-side and keep the key on the server.
    */
   baseUrl?: string;
-  /** Request timeout in milliseconds (default: 60000) */
+  /** Request timeout in milliseconds (default: 120000) */
   timeout?: number;
   /** Maximum number of retries for failed requests (default: 3) */
   maxRetries?: number;
   /** No effect; caching is automatic (default: true) */
   cacheEnabled?: boolean;
-  /** Default language for responses (default: "en") */
+  /** Default language for responses. Leave it out and the answer comes in the question's own language. */
   language?: string;
   /** @deprecated Retained for source compatibility; cannot enable remote HTTP. */
   allowInsecureHttp?: boolean;
@@ -581,6 +587,14 @@ export interface QuestionResponseMetadata {
   [field: string]: unknown;
 }
 
+/** What is saved for one of your end users. */
+export interface SavedMemory {
+  memoryUserId: string;
+  text: string;
+  /** When it was last written, ISO 8601. */
+  updatedAt: string;
+}
+
 /**
  * Delivery tier and generation controls for an AI question. Each field is
  * sent only when you set it. The API checks every control against the tier
@@ -591,11 +605,17 @@ export interface QuestionResponseMetadata {
  */
 export interface QuestionGenerationControls extends AnswerToolFields {
   /**
-   * Up to 5 photos to read with the question, such as a photo of a kundli
+   * Up to 600 photos, 10 MB each as base64, to read with the question, such as a photo of a kundli
    * chart. Needs `speed: 'pro-ultra'`. Refusals carry an
    * {@link ImageInputErrorCode} and are not charged.
    */
   images?: QuestionImage[];
+  /**
+   * Files to read with the question, such as an old reading as a PDF.
+   * Each is `{ data, mediaType, title }`. Needs `speed: 'pro-ultra'`. Refusals
+   * carry an {@link AttachmentInputErrorCode} and are not charged.
+   */
+  attachments?: Array<QuestionFile | QuestionFileBlock>;
   /**
    * Delivery tier. `standard` (default), `fast`, `eco` or `pro-ultra`.
    * `fast` trades some depth for latency; `pro-ultra` selects the Pro Ultra tier.
@@ -631,13 +651,13 @@ export interface QuestionGenerationControls extends AnswerToolFields {
   effort?: 'low' | 'medium' | 'high' | 'max';
   /**
    * Output-token limit for this answer, as an integer. It runs from 1 to 4000
-   * (1 to 8192 on `eco`); a whole number outside the range is clamped to it,
+   * (1 to 8192 on `eco`, 1 to 128,000 on `pro-ultra`); a whole number outside the range is clamped to it,
    * not refused. Without `maxTokens` and `detail` the limit is 2500 (2000 on
-   * `fast`, 8192 on `eco`); with `detail: 'brief'` or `'detailed'` it follows
-   * the length that detail asks for (on `eco` it stays 8192). The limit
-   * includes reasoning on every tier except `pro-ultra`, where it is the
-   * answer budget and reasoning headroom is added on top, billed only when
-   * used. An answer that reaches the limit is returned with
+   * `fast`, 8192 on `eco` and `pro-ultra`); with `detail: 'brief'` or `'detailed'` it
+   * follows the length that detail asks for (on `eco` and `pro-ultra` it is never below 8192). The limit
+   * includes reasoning on every tier except `pro-ultra`, where it covers the
+   * written answer; thinking is extra and billed as output, and the two
+   * together never pass 128,000. An answer that reaches the limit is returned with
    * `metadata.finishReason: 'length'` and `metadata.truncated: true`. A
    * buffered answer cut off this way is not charged; see
    * {@link QuestionResponseMetadata} for a stream.
@@ -2295,7 +2315,7 @@ export interface VastuBrahmasthanProjectionData {
   "centreBasis"?: "bounding-box-centre";
   "centreOffset"?: number;
   "centreNote"?: string;
-  "gridFrame"?: { "orientation"?: "north-aligned"; "fittedTo"?: "plot-bounding-box"; "rotationDeg"?: number; "gridBoxArea"?: number; "plotAreaShareOfGridBox"?: number | null; "note"?: string; };
+  "gridFrame"?: { "orientation"?: "north-aligned" | "plot-aligned"; "fittedTo"?: "plot-bounding-box"; "rotationDeg"?: number; "gridBoxArea"?: number; "plotAreaShareOfGridBox"?: number | null; "note"?: string; };
   "inPlotArea"?: number;
   "inPlotFraction"?: number;
   "shareOfPlotArea"?: number | null;
@@ -2505,7 +2525,7 @@ export interface VastuEntrancePadaData {
   "plotCentroid": Array<number>;
   "rawBearingDeg": number;
   "trueBearingDeg": number;
-  "pada": { "index": number; "deity": string; "quadrant": string; "subIndex": number; "bearingStart": number; "bearingEnd": number; "auspiciousness": string; "source": string; "deityRosterName"?: string | null; "deityNameClassification"?: "classical" | "convention"; "deityNameSource"?: string; "deityPlacementClassification"?: "classical" | "convention"; "deityPlacementSource"?: string; };
+  "pada": { "index": number; "deity": string; "quadrant": string; "subIndex": number; "bearingStart": number; "bearingEnd": number; "auspiciousness": string; "source": string; "tradition"?: string; "deityRosterName"?: string | null; "deityNameClassification"?: "classical" | "convention"; "deityNameSource"?: string; "deityPlacementClassification"?: "classical" | "convention"; "deityPlacementSource"?: string; };
   "edgeRefined": boolean;
   "sources": Array<string>;
   "verified": boolean;
@@ -2661,7 +2681,7 @@ export interface VastuMandalaProjectionData {
   "bearingAssumedNorth"?: boolean;
   "classification"?: string;
   "computed"?: boolean;
-  "gridFrame"?: { "orientation"?: "north-aligned"; "fittedTo"?: "plot-bounding-box"; "rotationDeg"?: number; "gridBoxArea"?: number; "plotAreaShareOfGridBox"?: number | null; "note"?: string; };
+  "gridFrame"?: { "orientation"?: "north-aligned" | "plot-aligned"; "fittedTo"?: "plot-bounding-box"; "rotationDeg"?: number; "gridBoxArea"?: number; "plotAreaShareOfGridBox"?: number | null; "note"?: string; };
   "uncertainty"?: VastuMeasurementUncertainty;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
 }
@@ -2889,11 +2909,12 @@ export interface VastuPlanGenerateData {
 }
 export interface VastuPlanImportData {
   "plan": { "plot": { "polygon": Array<Array<number>>; "width": number | null; "length": number | null; }; "rooms": Array<{ "id": string; "name": string; "roomType": string; "label": string; "polygon": Array<Array<number>>; }>; "openings": Array<{ "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; }>; "entrance": { "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; } | null; "importReview": { "northKnown": boolean; "scaleKnown": boolean; "analysisReady": boolean; "coordinateFrame": "north-up" | "drawing-up"; "units": "m" | "drawing-units"; }; "units"?: "m" | "drawing-units"; };
+  "storeys"?: Array<{ "index": number; "label": string; "roomCount": number; "plan": { "plot": { "polygon": Array<Array<number>>; "width": number | null; "length": number | null; }; "rooms": Array<{ "id": string; "name": string; "roomType": string; "label": string; "polygon": Array<Array<number>>; }>; "openings": Array<{ "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; }>; "entrance": { "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; } | null; "importReview": { "northKnown": boolean; "scaleKnown": boolean; "analysisReady": boolean; "coordinateFrame": "north-up" | "drawing-up"; "units": "m" | "drawing-units"; }; "units"?: "m" | "drawing-units"; }; "scale": { "metersPerUnit": number | null; "source": string; }; "needsReview": Array<{ "field": string; "reason": string; }>; "analysisReady": boolean; }>;
   "north": { "bearingDeg": number | null; "confidence": number; "source": string; };
   "scale": { "metersPerUnit": number | null; "source": string; };
   "dimensions": Array<{ "text": string; "start": Array<number>; "end": Array<number>; "confidence": number; }>;
   "confidence": Record<string, VastuJsonValue>;
-  "warnings"?: Array<{ "code": "plot-is-image-frame"; "message": string; }>;
+  "warnings"?: Array<{ "code": "plot-is-image-frame" | "multiple-storeys"; "message": string; }>;
   "needsReview": Array<{ "field": string; "reason": string; }>;
   "analysisReady": boolean;
   "source": { "method": "vector" | "ocr" | "vision"; "document": { "page": number; "pageCount": number; } | null; };
@@ -4353,43 +4374,52 @@ export interface ChineseZodiac {
   /** Animal name (e.g. "Dragon", "Rat") */
   animal: string;
   /** Yin or Yang polarity */
-  polarity: 'yin' | 'yang';
+  polarity: string;
   /** Fixed element for this animal */
-  fixedElement: string;
+  fixedElement?: string;
   /** Heavenly stem element for the year */
   yearElement: string;
   /** Personality traits */
-  traits: string[];
+  traits?: string[];
   /** Compatible animals */
-  compatible: string[];
+  compatible?: string[];
   /** Incompatible animals */
-  incompatible: string[];
+  incompatible?: string[];
   /** Year analyzed */
   year: number;
+}
+
+/** The stem or branch of a BaZi pillar */
+export interface BaZiSign {
+  name: string;
+  chinese: string;
+  element: string;
+  polarity: string;
+  animal?: string;
 }
 
 /** BaZi (Four Pillars) chart */
 export interface BaZiChart {
   /** Year pillar */
-  yearPillar: { stem: string; branch: string };
+  yearPillar: { stem: BaZiSign; branch: BaZiSign; [key: string]: any };
   /** Month pillar */
-  monthPillar: { stem: string; branch: string };
+  monthPillar: { stem: BaZiSign; branch: BaZiSign; [key: string]: any };
   /** Day pillar (Day Master) */
-  dayPillar: { stem: string; branch: string };
+  dayPillar: { stem: BaZiSign; branch: BaZiSign; [key: string]: any };
   /** Hour pillar */
-  hourPillar: { stem: string; branch: string };
-  /** Day Master element */
+  hourPillar: { stem: BaZiSign; branch: BaZiSign; [key: string]: any };
+  /** Day Master stem, such as "Xin" */
   dayMaster: string;
   /** Day Master strength */
-  dayMasterStrength: 'strong' | 'weak' | 'neutral';
+  dayMasterStrength?: string;
   /** Favorable elements */
-  favorableElements: string[];
+  favorableElements?: string[];
   /** Unfavorable elements */
-  unfavorableElements: string[];
+  unfavorableElements?: string[];
   /** Luck pillars */
   luckPillars?: Array<{ stem: string; branch: string; startAge: number; endAge: number }>;
   /** AI interpretation */
-  interpretation: string;
+  interpretation?: string;
 }
 
 /** Feng Shui Kua number result */
@@ -4397,7 +4427,7 @@ export interface KuaResult {
   /** Personal Kua number (1-9) */
   kuaNumber: number;
   /** East or West group */
-  group: 'east' | 'west';
+  group: string;
   /** Auspicious directions */
   auspiciousDirections: string[];
   /** Inauspicious directions */
@@ -4424,7 +4454,8 @@ export interface Hexagram {
   /** Hexagram name (English) */
   englishName: string;
   /** Six-line binary representation (bottom to top) */
-  lines: Array<{ position: number; type: 'yin' | 'yang'; changing: boolean }>;
+  /** 6, 7, 8 or 9, first line at the bottom. */
+  lines: number[];
   /** Upper trigram */
   upperTrigram: string;
   /** Lower trigram */
@@ -4434,11 +4465,11 @@ export interface Hexagram {
   /** Image text */
   image: string;
   /** Moving lines interpretation */
-  movingLines?: string[];
+  movingLines?: number[];
   /** Relating (changed) hexagram, if any moving lines */
   relatingHexagram?: { number: number; chineseName: string; englishName: string };
   /** AI interpretation */
-  interpretation: string;
+  interpretation?: string;
   /** Question asked */
   question?: string;
 }
@@ -4458,7 +4489,8 @@ export interface Crystal {
   /** Color description */
   color: string;
   /** How to use the crystal */
-  usage: string;
+  usage?: string;
+  description?: string;
   /** Image URL */
   imageUrl?: string;
 }
@@ -4471,10 +4503,10 @@ export interface BodyGraph {
   strategy: string;
   /** Authority (inner decision-making) */
   authority: string;
-  /** Profile (e.g. "1/3", "4/6") */
-  profile: string;
+  /** Profile, such as lines 2 and 4 */
+  profile: { line1: number; line2: number; name: string; description: string };
   /** Defined centers */
-  definedCenters: string[];
+  definedCenters: Array<{ name: string; [key: string]: any }>;
   /** Undefined / open centers */
   openCenters: string[];
   /** Defined channels */
@@ -4482,9 +4514,9 @@ export interface BodyGraph {
   /** Incarnation cross */
   incarnationCross: string;
   /** Gates activated (conscious + unconscious) */
-  gates: Array<{ number: number; line: number; conscious: boolean }>;
+  gates: Array<{ number: number; line: number; conscious?: boolean }>;
   /** AI interpretation */
-  interpretation: string;
+  interpretation?: string;
 }
 
 /** Human Design type summary */
@@ -4498,9 +4530,9 @@ export interface HDType {
   /** Signature when aligned */
   signature: string;
   /** Authority */
-  authority: string;
+  authority?: string;
   /** Description of this type */
-  description: string;
+  description?: string;
 }
 
 /** Matrimony match result (unified Vedic + KP) */
@@ -4512,12 +4544,14 @@ export interface MatchResult {
   /** Compatibility percentage */
   percentage: number;
   /** Compatibility verdict */
-  verdict: 'Excellent' | 'Good' | 'Average' | 'Below Average' | 'Poor';
+  verdict: string;
+  /** 0 to 100, over every system that was matched */
+  overallScore?: number;
   /** Individual koota scores */
   kootas: Array<{ name: string; obtained: number; max: number; description: string }>;
   /** Dosha analysis */
   doshaAnalysis: {
-    mangalDosha: { person1: boolean; person2: boolean; cancelled: boolean; details: string };
+    mangalDosha: { present: boolean; cancelled: boolean; details: string; person1?: boolean; person2?: boolean };
     nadiDosha: { present: boolean; cancelled: boolean; details: string };
     bhaKoot: { present: boolean; cancelled: boolean; details: string };
   };
@@ -4529,18 +4563,20 @@ export interface MatchResult {
 export interface DoshaResult {
   /** Dosha type analyzed */
   doshaType: string;
-  /** Whether dosha is present for person 1 */
-  person1HasDosha: boolean;
-  /** Whether dosha is present for person 2 */
-  person2HasDosha: boolean;
+  /** Whether the couple has the dosha */
+  present?: boolean;
+  /** Not sent: the reply speaks of the couple */
+  person1HasDosha?: boolean;
+  /** Not sent: the reply speaks of the couple */
+  person2HasDosha?: boolean;
   /** Whether the dosha is cancelled by chart factors */
   cancelled: boolean;
   /** Cancellation reasons, if cancelled */
   cancellationReasons: string[];
   /** Severity if not cancelled */
-  severity?: 'High' | 'Medium' | 'Low';
+  severity?: string;
   /** Remedial measures */
-  remedies: string[];
+  remedies?: string[];
   /** Detailed explanation */
   explanation: string;
 }
@@ -4550,16 +4586,16 @@ export interface MantraResult {
   /** Primary recommended mantra */
   mantra: string;
   /** Transliteration in Latin script */
-  transliteration: string;
+  transliteration?: string;
   /** Meaning / translation */
-  meaning: string;
+  meaning?: string;
   /** Associated deity */
   deity: string;
   /** Associated planet */
   planet: string;
   /** Recommended repetitions (japa count) */
   repetitions: number;
-  /** Best time to chant */
+  /** Best day to chant */
   bestTime: string;
   /** Additional mantras */
   additionalMantras?: Array<{ mantra: string; transliteration: string; purpose: string }>;
@@ -4574,13 +4610,13 @@ export interface DeityResult {
   /** Associated planet / house */
   associatedPlanet: string;
   /** Worship method */
-  worshipMethod: string;
+  worshipMethod?: string;
   /** Auspicious day for worship */
-  auspiciousDay: string;
+  auspiciousDay?: string;
   /** Offerings recommended */
-  offerings: string[];
+  offerings?: string[];
   /** Temple / direction to face */
-  direction: string;
+  direction?: string;
   /** Additional deities */
   additionalDeities?: Array<{ deity: string; reason: string }>;
 }
@@ -4591,17 +4627,18 @@ export interface PastLifeResult {
   indicators: Array<{
     planet: string;
     house: number;
-    indication: string;
-    strength: 'Strong' | 'Moderate' | 'Subtle';
+    sign?: string;
+    indication?: string;
+    strength?: string;
   }>;
   /** 5th house analysis (Purva Punya) */
-  purvaPunya: string;
+  purvaPunya?: string;
   /** 12th house analysis (past life indicator) */
-  twelfthHouse: string;
+  twelfthHouse?: string;
   /** Karmic debts identified */
-  karmicDebts: string[];
+  karmicDebts?: string[];
   /** Karmic blessings identified */
-  karmicBlessings: string[];
+  karmicBlessings?: string[];
   /** AI narrative interpretation */
   interpretation: string;
 }
@@ -4649,27 +4686,27 @@ export interface AllDashaResult {
 /** Health astrology result */
 export interface HealthResult {
   /** Vulnerable body areas based on chart */
-  vulnerableAreas: Array<{ area: string; planet: string; house: number; risk: 'High' | 'Medium' | 'Low' }>;
+  vulnerableAreas: Array<{ area: string; planet?: string; house?: number; risk: string; description?: string }>;
   /** Current health transit influences */
-  currentTransits: string;
+  currentTransits?: string;
   /** Preventive recommendations */
-  recommendations: string[];
+  recommendations?: string[];
   /** Ayurvedic constitution (dosha type) */
-  ayurvedicDosha: string;
+  ayurvedicDosha?: string;
   /** Favorable healing modalities */
-  healingModalities: string[];
+  healingModalities?: string[];
 }
 
 /** Career astrology result */
 export interface CareerResult {
   /** Best career fields based on chart */
   suitableFields: string[];
-  /** 10th house analysis */
+  /** Sign of the 10th house */
   tenthHouse: string;
   /** Career-relevant yogas */
-  careerYogas: Array<{ name: string; effect: string }>;
+  careerYogas?: Array<{ name: string; effect: string }>;
   /** Current career transit forecast */
-  transitForecast: string;
+  transitForecast?: string;
   /** Best periods for career moves */
   auspiciousPeriods: Array<{ period: string; description: string }>;
   /** AI career guidance */
@@ -4764,6 +4801,12 @@ export interface EnhancedQuestionQuery extends QuestionQuery, QuestionGeneration
   system?: 'vedic' | 'western' | 'kp';
   /** Conversation ID for multi-turn context */
   conversationId?: string;
+  /**
+   * Your own id for the end user, up to 128 characters. With cross-chat memory on
+   * for the key, the answer can use what is saved for this id. Ignored when
+   * memory is off.
+   */
+  memoryUserId?: string;
   /** Partner birth details (for compatibility questions) */
   partnerBirthDetails?: BirthDetails;
   /** Include BPHS remedies */
@@ -4787,7 +4830,11 @@ export interface EnhancedQuestionQuery extends QuestionQuery, QuestionGeneration
    * default saved on your key or account; an empty string skips that default.
    */
   systemPrompt?: string;
-  /** The answer style, instead of the one picked from the question. */
+  /**
+   * The answer style, instead of the one picked from the question. On Pro Ultra
+   * `'vedic'`, `'western'`, `'kp'` and `'vastu'` also pick the chart system when
+   * `system` is not set, and it is kept with the chat.
+   */
   promptSystem?: 'vedic' | 'kp' | 'western' | 'vastu' | 'numerology' | 'faith' | 'general';
 }
 

@@ -72,6 +72,22 @@ export interface PalmReadRequest {
   language?: PalmLanguage | string;
   /** Also trace the lines on the photo and return the picture. One photo only. */
   overlay?: boolean;
+  /** `deep` is a closer, longer reading at its own price. It can take up to 110 seconds. Default `standard`. */
+  depth?: 'standard' | 'deep';
+  /** What the person wants to know, 3 to 500 characters. With `depth: 'deep'` the reading answers it in `answer`. */
+  question?: string;
+  /** The birth details of the person who asks. The `question` is then answered from the palm and their birth chart. */
+  birthDetails?: PalmBirthDetails;
+}
+
+/** Birth details for a chart beside the palm. */
+export interface PalmBirthDetails {
+  /** Birth date and time with the birth time, for example `1990-05-15T10:30:00`. */
+  datetime: string;
+  latitude: number;
+  longitude: number;
+  /** UTC offset such as `+05:30`, or an IANA zone. */
+  timezone?: string;
 }
 
 /** Options every palm call accepts. */
@@ -121,7 +137,7 @@ export interface PalmReadingText {
   [field: string]: unknown;
 }
 
-/** The photo picture with the traced lines (`overlay: true`). */
+/** Your photo with the measured lines drawn on it (`overlay: true`). No extra cost. */
 export interface PalmOverlay {
   /** Base64 of the picture. */
   data: string;
@@ -129,15 +145,15 @@ export interface PalmOverlay {
   width: number;
   height: number;
   lines: string[];
-  /** Lines drawn dashed because the trace is less certain (below `solidConfidence`). */
+  /** Always empty: every line in the picture was measured. */
   dashed?: string[];
-  /** Traced lines left off the picture, each with the reason (in the request language). */
+  /** Lines the reading speaks of that could not be measured, each with the reason (in the request language). */
   notDrawn?: Array<{ line: string; reason: string }>;
-  /** A line is drawn from this confidence up (0.2). */
+  /** Fixed (0.2). */
   minConfidence?: number;
-  /** Lines below this confidence are drawn dashed (0.6). */
+  /** Fixed (0.6). */
   solidConfidence?: number;
-  /** Always true: the overlay is an approximate guide, not a measurement. */
+  /** Always true: the picture is a guide, and a line can sit a little off the crease. */
   approximate?: boolean;
   /** Short note saying so, in the request language. */
   note?: string;
@@ -172,6 +188,16 @@ export interface PalmReading extends PalmResult {
   /** Present when you sent `overlay: true`. */
   overlay?: PalmOverlay;
   overlayNote?: string;
+  /** Which reading this is, and which one was charged. */
+  depth?: 'standard' | 'deep';
+  /** The answer to the `question` you sent. `null` when no answer could be written. */
+  answer?: string | null;
+  /** What `answer` rests on. */
+  basedOn?: Array<{ key: string; name: string; kind: string; visible: boolean }>;
+  /** The birth chart `answer` used, when you sent `birthDetails`. */
+  chart?: PalmWithChart['chart'];
+  /** The running periods of that chart. */
+  timing?: PalmWithChart['timing'];
   /** Two-hand reading: each hand's own reading. */
   hands?: { left?: PalmReading; right?: PalmReading };
   /** Two-hand reading: how the two hands differ. */
@@ -199,14 +225,14 @@ export interface PalmAskRequest {
   question: string;
   /** Any palm language code (`hinglish` is Hindi in Roman letters; `hi-Latn` is the same). Detected from the question when omitted. */
   language?: PalmAskLanguage | string;
-  /** Earlier turns of this conversation, oldest first. The latest six are used. */
+  /** Earlier turns of this conversation, oldest first. All of them are read; at most 50. */
   history?: PalmHistoryMessage[];
 }
 
 /** Answer to a follow-up question. */
 export interface PalmAnswer extends PalmResult {
   readingId: string;
-  /** `answered`, `not_shown` (the palm does not show it), `declined` or a safety reply. */
+  /** `answered`, `not_shown` (the palm does not show it) or `safety` (a refused question). */
   status: string;
   answer: string;
   language: string;
@@ -326,7 +352,8 @@ export interface PalmDeleteResult extends PalmResult {
  * - 422 `PALM_NOT_DETECTED`, `PALM_IMAGE_UNCLEAR`: a photo that is not a palm or
  *   cannot be read (a `ValidationError`; not charged). See {@link palmRetakeTips}.
  * - 400 `INVALID_LANG_PARAM`, `INVALID_INPUT`: a value the API refuses (not charged).
- * - 400 `PROMPT_INJECTION_BLOCKED`: a question the API will not answer (not charged).
+ * - 400 `PROMPT_INJECTION_BLOCKED`: no palm route sends this any more; it stays so that code
+ *   which compares with it still builds.
  * - 400 `READING_ID_REQUIRED`, `NAME_INVALID`, `BRANDING_INVALID`, `BRANDING_LOGO_INVALID`,
  *   `BRANDING_LOGO_UNSUPPORTED`, `BRANDING_ACCENT_INVALID`, `INVALID_BIRTH_DETAILS`: a value
  *   the PDF report refuses (not charged).
@@ -390,7 +417,8 @@ export function assertPalmReadingId(value: unknown, field = 'readingId'): string
   return value.trim();
 }
 
-function toBase64(bytes: Uint8Array): string {
+/** @internal */
+export function toBase64(bytes: Uint8Array): string {
   const g: any = globalThis as any;
   if (g.Buffer && typeof g.Buffer.from === 'function') {
     return g.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
@@ -479,6 +507,9 @@ export function buildPalmReadBody(request: PalmReadRequest): Record<string, unkn
   if (request.dominantHand !== undefined) body.dominantHand = request.dominantHand;
   if (request.language !== undefined) body.language = request.language;
   if (request.overlay !== undefined) body.overlay = request.overlay;
+  if (request.depth !== undefined) body.depth = request.depth;
+  if (request.question !== undefined) body.question = request.question;
+  if (request.birthDetails !== undefined) body.birthDetails = request.birthDetails;
   return body;
 }
 
