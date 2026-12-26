@@ -8,13 +8,13 @@ import type { PalmImage } from './palmistry';
 
 /**
  * A photo to read with a question: bytes, `{ base64 }`, a `data:image/...` URI,
- * a bare base64 string or a public `https://` URL. JPEG, PNG, WebP or GIF, 5 MB
- * or smaller once decoded. A file path is not read: pass the bytes.
+ * a bare base64 string or a public `https://` URL. JPEG, PNG, WebP or GIF, 10 MB
+ * or smaller as base64. A file path is not read: pass the bytes.
  */
 export type QuestionImage = PalmImage;
 
 /** The most photos one question takes. */
-export const MAX_QUESTION_IMAGES = 5;
+export const MAX_QUESTION_IMAGES = 600;
 
 /**
  * `code` values the API sends for a refused photo (all HTTP 400, not charged).

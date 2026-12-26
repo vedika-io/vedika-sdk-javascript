@@ -9,7 +9,7 @@
 import { SseEvent } from './sse';
 import { NetworkError, VedikaAPIError } from './exceptions';
 import { bodyChunks } from './stream-body';
-import { AnswerChart, AnswerToolCalls } from './agent-tools';
+import { AnswerCard, AnswerChart, AnswerFile, AnswerLimited, AnswerToolCalls, AnswerToolUseDelta } from './agent-tools';
 import type { AnswerWebSearch } from './types';
 
 /** One option of an `ask_user` question. */
@@ -53,7 +53,7 @@ export interface CompletedEvent {
 
 /** A piece of work behind the answer, as it starts and ends. */
 export interface AnswerStep {
-  /** What is being worked out, such as `vedika_natal_chart`. */
+  /** What is being worked out, such as `birth_chart`. */
   tool: string;
   /** How many items the step covers. */
   count: number;
@@ -83,12 +83,15 @@ type StreamFrame =
   | { type: 'clause'; data: { text: string; /** The separator in front, sent when it is not one space. */ gap?: string } }
   /** With `thinkingSummary`: a short note on the reasoning. It is not part of the answer. */
   | { type: 'thinking_summary'; data: { text: string } }
+  /** With `show`: a picture the turn drew. */
   | { type: 'chart'; data: AnswerChart }
-  /** Agent mode preview: one calculator's result, to draw beside the answer. */
-  | { type: 'card'; data: { tool: string; data: Record<string, any> } }
-  /** Agent mode preview: the answer was written at a limit, so it may be less complete. */
-  | { type: 'answer_limited'; data: { reason: 'steps' | 'time' | 'budget' | 'length' | 'step_failed' } }
+  /** With `show`: the result of one calculation, to draw beside the answer. */
+  | { type: 'card'; data: AnswerCard }
+  | { type: 'file'; data: AnswerFile }
+  /** The answer was written at a limit, so it may be less complete. */
+  | { type: 'answer_limited'; data: AnswerLimited }
   | { type: 'ask_user'; data: AskUser }
+  | { type: 'tool_use_delta'; data: AnswerToolUseDelta }
   | { type: 'tool_use'; data: AnswerToolCalls }
   | { type: 'completed'; data: CompletedEvent }
   | { type: 'billing_completed'; data: Record<string, any> }
@@ -117,8 +120,14 @@ export interface FinalAnswer {
   askUser?: AskUser;
   /** Set when the model called your tools instead of finishing. */
   toolCalls?: AnswerToolCalls;
-  /** The charts the turn drew. */
+  /** With `show`: the pictures the turn drew. */
   charts?: AnswerChart[];
+  /** With `show`: the cards the turn chose to show. */
+  cards?: AnswerCard[];
+  /** With `show: ['file']`: the files the turn made. */
+  files?: AnswerFile[];
+  /** Set when the answer was written at a limit. */
+  answerLimited?: AnswerLimited;
   /** With `webSearch`: the pages the answer cites and what the searches cost. */
   webSearch?: AnswerWebSearch;
   /** With `thinkingSummary`: a short note on how the model reasoned, when the turn had one. */
@@ -130,7 +139,7 @@ export interface FinalAnswer {
 
 const KNOWN = new Set([
   'started', 'step', 'stage_started', 'stage_completed', 'progress', 'safety', 'thinking_progress',
-  'clause', 'thinking_summary', 'chart', 'card', 'answer_limited', 'tool_use', 'ask_user',
+  'clause', 'thinking_summary', 'chart', 'card', 'file', 'answer_limited', 'tool_use_delta', 'tool_use', 'ask_user',
   'completed', 'billing_completed', 'billing_error', 'web_search', 'data_sources', 'error',
 ]);
 
@@ -215,6 +224,9 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
   private ask?: AskUser;
   private calls?: AnswerToolCalls;
   private charts: AnswerChart[] = [];
+  private cards: AnswerCard[] = [];
+  private files: AnswerFile[] = [];
+  private limited?: AnswerLimited;
   private webSearch?: AnswerWebSearch;
   private thinkingSummary?: string;
   private billing?: Record<string, any>;
@@ -244,6 +256,9 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
     } else if (event.type === 'ask_user') this.ask = event.data;
     else if (event.type === 'tool_use') this.calls = event.data;
     else if (event.type === 'chart') this.charts.push(event.data);
+    else if (event.type === 'card') this.cards.push(event.data);
+    else if (event.type === 'file') this.files.push(event.data);
+    else if (event.type === 'answer_limited') this.limited = event.data;
     else if (event.type === 'web_search') this.webSearch = event.data;
     else if (event.type === 'thinking_summary') this.thinkingSummary = event.data?.text;
     else if (event.type === 'billing_completed') this.billing = event.data;
@@ -262,7 +277,8 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
 
   /**
    * Read the stream to the end and return the answer. Throws
-   * {@link VedikaAPIError} when the server sent an `error` event.
+   * {@link VedikaAPIError} when the server sent an `error` event, or a
+   * `billing_error` event, which takes the answer back.
    *
    * @param onEvent - called with every event as it arrives, so a screen can
    * show the answer growing while this call checks how the stream ended
@@ -270,14 +286,16 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
   async finalAnswer(onEvent?: (event: StreamEvent) => void): Promise<FinalAnswer> {
     for await (const event of this) {
       onEvent?.(event);
-      if (event.type === 'error') {
-        const d = event.data ?? {};
+      if (event.type === 'error' || event.type === 'billing_error') {
+        const sent = event.data ?? {};
+        const d: Record<string, any> = sent.error !== null && typeof sent.error === 'object' ? { ...sent, ...sent.error, error: undefined } : sent;
         const message = typeof d.message === 'string' ? d.message : typeof d.error === 'string' ? d.error : 'The stream ended with an error';
         // The server names the HTTP status it would have sent `statusCode`.
-        const status = typeof d.statusCode === 'number' ? d.statusCode : typeof d.status === 'number' ? d.status : undefined;
+        const refused = event.type === 'billing_error' ? (d.code === 'INSUFFICIENT_BALANCE' ? 402 : 500) : undefined;
+        const status = typeof d.statusCode === 'number' ? d.statusCode : typeof d.status === 'number' ? d.status : refused;
         const error = new VedikaAPIError(message, status, {
           ...(typeof d.code === 'string' && { code: d.code }),
-          body: d,
+          body: sent,
         });
         this.stamp(error);
         throw error;
@@ -296,6 +314,9 @@ export class QuestionStream implements AsyncIterable<StreamEvent> {
       ...(this.ask !== undefined && { askUser: this.ask }),
       ...(this.calls !== undefined && { toolCalls: this.calls }),
       ...(this.charts.length > 0 && { charts: this.charts }),
+      ...(this.cards.length > 0 && { cards: this.cards }),
+      ...(this.files.length > 0 && { files: this.files }),
+      ...(this.limited !== undefined && { answerLimited: this.limited }),
       ...(this.webSearch !== undefined && { webSearch: this.webSearch }),
       ...(this.thinkingSummary !== undefined && { thinkingSummary: this.thinkingSummary }),
       ...(this.completed !== undefined && { completed: this.completed }),

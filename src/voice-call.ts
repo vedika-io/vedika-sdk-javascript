@@ -27,6 +27,14 @@ export interface VoiceCallOptions {
   birth?: BirthDetails;
   /** How long the link works, 60 to 3600 seconds (default 1800). */
   ttlSeconds?: number;
+  /** Id of a saved agent of your account. */
+  agent?: string;
+  /** Voice id from `GET /api/v1/voice/voices`; it names its tier. */
+  voice?: string;
+  /** Speech model id from `GET /api/v1/voice/models`. */
+  model?: string;
+  /** 0.7 to 1.2, 1 is the usual pace; only for a model that offers it. */
+  speed?: number;
 }
 
 /** A live voice call link. The token is a credential: do not log it. */
@@ -68,6 +76,10 @@ export function voiceCallBody(options: VoiceCallOptions = {}): Record<string, un
     conversationId: options.conversationId,
     birth: options.birth,
     ttlSeconds: options.ttlSeconds,
+    agent: options.agent,
+    voice: options.voice,
+    model: options.model,
+    speed: options.speed,
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }

@@ -244,3 +244,16 @@ test.each([
   expect(cut).toBeInstanceOf(NetworkError);
   expect(cut.partialAnswer).toBe(answer);
 });
+
+test.each([
+  [{ success: false, error: "Billing failed: insufficient balance", code: "INSUFFICIENT_BALANCE" }, 402, "INSUFFICIENT_BALANCE"],
+  [{ success: false, error: { message: "Billing failed: insufficient balance", code: "INSUFFICIENT_BALANCE" } }, 402, "INSUFFICIENT_BALANCE"],
+  [{ success: false, error: "Billing failed after query completed" }, 500, undefined],
+])("an answer that could not be paid for is taken back: %j", async (data, status, code) => {
+  const body = `event: clause\ndata: {"text":"Your Moon is"}\n\nevent: billing_error\ndata: ${JSON.stringify(data)}\n\n`;
+  const { client } = clientWith(Buffer.from(body));
+  const error = await (await client.streamQuestion(query)).finalAnswer().catch((e) => e);
+  expect(error).toBeInstanceOf(VedikaAPIError);
+  expect([error.statusCode, error.code]).toEqual([status, code]);
+  expect(error.message).toContain("Billing failed");
+});

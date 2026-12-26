@@ -61,8 +61,7 @@ async function askQuestion(question) {
     // Ask the question
     const response = await client.askQuestion({
       question,
-      birthDetails,
-      language: 'en'  // Try 'hi' for Hindi!
+      birthDetails  // No language set: the answer comes in the question's own language.
     });
 
     // Display results

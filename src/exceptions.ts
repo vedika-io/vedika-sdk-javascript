@@ -457,6 +457,12 @@ export class OutputBudgetExhaustedError extends VedikaAPIError {
  * | `PRO_ULTRA_UNAVAILABLE` | 503 | See {@link ProUltraUnavailableError}. Not charged. |
  * | `ECO_UNAVAILABLE` | 503 | The `eco` tier cannot serve right now. Not charged. |
  * | `VERSION_UNAVAILABLE` | 503 | The `'2.5'` standard version cannot serve right now. Not charged. |
+ * | `ANSWER_DECLINED` | 400 | The model would not answer this message. Not charged; change it, or take it out of the conversation, because the same message ends the same way. On a stream it arrives as an `error` event. |
+ * | `INVALID_SHOW` | 400 | `show` holds something other than `chart`, `art`, `card`, `file` or `questions`. Not charged. |
+ * | `INVALID_TOOLS` | 400 | A tool definition is not valid. Not charged. |
+ * | `INVALID_TOOL_RESULTS` | 400 | `toolResults` does not hold exactly one result for each call. Not charged. |
+ * | `TOOL_RESULT_REFUSED` | 400 | A result of one of your tools was refused. Not charged. |
+ * | `TOOL_REQUEST_REJECTED` | 400 | The model did not accept the request with your tools, such as a schema it cannot read. Not charged. |
  *
  * A `version` sent with a speed other than standard, or a `version` other than
  * `'2'` or `'2.5'`, is a 400 with `code` `VALIDATION_ERROR`.
@@ -471,6 +477,12 @@ export const QuestionErrorCode = {
   PRO_ULTRA_UNAVAILABLE: 'PRO_ULTRA_UNAVAILABLE',
   ECO_UNAVAILABLE: 'ECO_UNAVAILABLE',
   VERSION_UNAVAILABLE: 'VERSION_UNAVAILABLE',
+  ANSWER_DECLINED: 'ANSWER_DECLINED',
+  INVALID_SHOW: 'INVALID_SHOW',
+  INVALID_TOOLS: 'INVALID_TOOLS',
+  INVALID_TOOL_RESULTS: 'INVALID_TOOL_RESULTS',
+  TOOL_RESULT_REFUSED: 'TOOL_RESULT_REFUSED',
+  TOOL_REQUEST_REJECTED: 'TOOL_REQUEST_REJECTED',
 } as const;
 
 export type QuestionErrorCode = (typeof QuestionErrorCode)[keyof typeof QuestionErrorCode];

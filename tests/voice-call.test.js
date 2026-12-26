@@ -49,6 +49,7 @@ describe('createVoiceCall', () => {
       const link = await s.client().createVoiceCall({
         tier: 'vedika-voice-turbo', language: 'hi',
         conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
+        agent: 'agent-1', voice: 'kabir', model: 'turbo-3', speed: 1.1,
       });
       expect(link).toEqual(LINK);
     } finally { await s.close(); }
@@ -59,6 +60,7 @@ describe('createVoiceCall', () => {
     expect(JSON.parse(s.requests[0].raw.toString())).toEqual({
       tier: 'vedika-voice-turbo', language: 'hi',
       conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
+      agent: 'agent-1', voice: 'kabir', model: 'turbo-3', speed: 1.1,
     });
   });
 
@@ -73,7 +75,7 @@ describe('createVoiceCall', () => {
     expect(voiceCallBody({ language: '', ttlSeconds: 0 })).toEqual({ language: '', ttlSeconds: 0 });
   });
 
-  test('sends only the five fields the call route accepts, whatever else the options carry', () => {
+  test('sends only the fields the call route accepts, whatever else the options carry', () => {
     // The route refuses unknown fields with 400.
     const body = voiceCallBody({ tier: 't', language: 'hi', conversationId: 'c', birth: BIRTH, ttlSeconds: 60, persona: 'x', extra: 1 });
     expect(Object.keys(body).sort()).toEqual(['birth', 'conversationId', 'language', 'tier', 'ttlSeconds']);

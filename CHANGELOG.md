@@ -5,7 +5,44 @@ All notable changes to the Vedika JavaScript SDK will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.0] - 2026-12-25
+
+### Changed
+
+- A request now waits 120 seconds by default, not 60. A long Pro Ultra answer that is not streamed may take up to 110 seconds.
+
+### Fixed
+
+- The reading methods gave back `undefined` for their typed fields although the reply was complete and paid for. They now fill them from the reply the API sends: `getBirthChart()`, `getDashas()`, `checkCompatibility()`, `detectYogas()`, `analyzeDoshas()`, `getMuhurtha()`, `getNumerology()`, and the readings under `chinese`, `iching`, `crystals`, `humanDesign`, `matrimony`, `spiritual`, `health` and `career`. The reply's own names still read.
+- `getBirthChart()` uses the `ayanamsa` you ask for. Every chart was drawn with `lahiri`.
+- `crystals.byZodiac()` and `crystals.catalog()` return the list their type names.
+- `meta` of `askVoice()` broke Hindi, Tamil and every other non-Latin text in browsers and Node.
+- `sadeSati.present` is `null` on `analyzeDoshas()`, which does not check it. Use `getSadeSati()`.
+- `detectYogas()` finds the Jaimini rajayogas of a chart. The text said "300+ yogas".
+- Types: a field the API does not send is optional, and `verdict`, `severity`, `group`, `polarity` and `lines` have the values it sends.
+- `finalAnswer()` throws when a stream ends with `billing_error`: the answer could not be paid for, so it is taken back. It used to come back as a cut stream.
+- A question no longer carries `language: 'en'` when you never chose a language, so a Hindi, Hinglish or Tamil question was answered in English. `language` is now sent only when you set it on the client or on the call. Leave it out and the answer comes in the question's own language.
+
+### Added
+
+- `askQuestion()`, `streamQuestion()` and `askQuestionStream()` take `{ idempotencyKey }`, your own retry key.
+- The computer and browser toolsets go in `tools` with no `name`, and each of their calls carries `toolsetName`.
+- A tool in `tools` may carry any other key the model API takes, and `QuestionErrorCode` holds `INVALID_TOOLS` and `INVALID_TOOL_RESULTS`.
+- `show` on a question also takes `file`. The files come back as `files` on the answer and on `finalAnswer()`.
+- `show` also takes `questions`: up to three next questions for the person to tap, in the answer's language, as `followUps`.
+- A stream names two more events: `file` (the content of a file your app builds) and `tool_use_delta` (a tool's input as it is written).
+- `attachments` on a question: up to 5 files for a Pro Ultra answer to read, such as an old reading as a PDF. Pass each as `{ data, mediaType, title }`. `encodeQuestionFile()` and `AttachmentInputErrorCode` are exported.
+- `show` on a question names what your app can show beside a Pro Ultra answer: `chart`, `art` and `card`. The cards come back as `cards` on the answer and on `finalAnswer()`.
+- `memoryUserId` on a question, and `getMemory()`, `replaceMemory()` and `deleteMemory()` for what is saved for one of your end users.
+- `askUser` and `answerLimited` on the answer of `askQuestion()`, and `answerLimited` on `finalAnswer()`.
+- `getConversation()` reads one conversation back with its messages.
+- `QuestionErrorCode.ANSWER_DECLINED` and `QuestionErrorCode.INVALID_SHOW`.
+- `depth: 'deep'` on a palm reading (`palmistry.read()`) reads the palm more closely, at its own price. With it, `question` is what the person wants to know, and the reading answers it in `answer`, with `basedOn`. Add `birthDetails` and the answer uses the person's birth chart too; the reading then carries `chart` and `timing`.
+
+### API
+
+- Your own tools (`tools`, `toolTurnId`, `toolResults`) work on every Pro Ultra question. They were a preview for some keys. A chart is drawn only when the question names it in `show`.
+- A palm follow-up question (`palmistry.ask()`) on illness, death or danger is now answered. `status` is `answered`, `not_shown` or `safety`; `declined` is no longer sent.
 
 ## [4.2.0] - 2026-12-22
 

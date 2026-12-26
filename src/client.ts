@@ -5,6 +5,7 @@
 
 import type { VastuDrawingSheetRequest, VastuWorkspaceRequest, VastuWorkspaceResponse, VastuWorkspaceOperation } from './types';
 import axios, { AxiosInstance, AxiosError } from 'axios';
+import * as replies from './replies';
 import {
   VedikaClientOptions,
   QuestionQuery,
@@ -102,11 +103,11 @@ import {
   OutputBudgetExhaustedError,
   QuestionErrorCode,
 } from './exceptions';
-import { certifiedIdempotencyHeaders } from './idempotency-policy';
 import { sseData, sseEvents } from './sse';
 import { QuestionStream, askUserReplyText, guardChunks, readResponseMeta } from './stream-events';
 import { bodyChunks, streamAdapter } from './stream-body';
 import { answerToolFields } from './agent-tools';
+import { encodeQuestionFiles } from './question-files';
 import { encodeQuestionImages } from './question-images';
 import {
   PALM_DEFAULT_TIMEOUT_MS,
@@ -128,7 +129,7 @@ import type {
   PalmWithChart,
   PalmWithChartRequest,
 } from './palmistry';
-import type { VoiceQuery, VoiceResult, VoiceMetaHeader, VoiceResponse } from './types';
+import type { SavedMemory, VoiceQuery, VoiceResult, VoiceMetaHeader, VoiceResponse } from './types';
 // Value import (runtime helper) — transition-tolerant western normalizer (3.0.6).
 import { normalizeWesternRelationship, VASTU_OPERATIONS } from './types';
 
@@ -179,6 +180,10 @@ function pathSegment(name: string, value: unknown, route = false): string {
   return encodeURIComponent(text).replace(/%(24|26|2B|2C|3A|3B|3D|40)/g, (code) => decodeURIComponent(code));
 }
 
+function memoryPath(memoryUserId: string): string {
+  return `/api/v1/memory/${pathSegment('memoryUserId', memoryUserId)}`;
+}
+
 /**
  * Generate a fresh client-side idempotency key. Not a secret — a dedupe token
  * the server keys a retry-safe charge on (the API accepts
@@ -193,23 +198,6 @@ function generateIdempotencyKey(): string {
     return g.crypto.randomUUID();
   }
   return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
-
-/** True for HTTP methods that need an idempotency key to make a retry safe. */
-function isMutatingMethod(method: string | undefined): boolean {
-  const m = (method || 'get').toLowerCase();
-  return m === 'post' || m === 'put' || m === 'patch' || m === 'delete';
-}
-
-/** The twelve billed Vastu GET operations need a stable charge identity too. */
-function isBilledVastuGet(method: string | undefined, url: string | undefined): boolean {
-  if ((method || 'get').toLowerCase() !== 'get') return false;
-  const path = new URL(url || '', 'https://api.vedika.io').pathname;
-  const match = /^\/v2\/(?:astrology\/)?vastu\/(.+)$/.exec(path);
-  // Rule versions are free discovery; job status/results are free owner reads.
-  if (!match || !match[1] || match[1] === 'rules/versions' || match[1].startsWith('jobs/')) return false;
-  const contract = VASTU_OPERATION_CONTRACTS[match[1] as keyof typeof VASTU_OPERATION_CONTRACTS];
-  return contract?.method === 'GET' || contract?.method === 'GET_OR_POST';
 }
 
 /**
@@ -231,22 +219,18 @@ function hasIdempotencyHeader(headers: Record<string, any> | undefined): boolean
   });
 }
 
-/** The Vastu family accepts a client key on every non-scan operation (native ledger identity). */
-function isVastuMutation(method: string | undefined, url: string | undefined): boolean {
-  if (!isMutatingMethod(method)) return false;
-  const path = new URL(url || '', 'https://api.vedika.io').pathname;
-  return /^\/v2\/(?:astrology\/)?vastu\//.test(path);
-}
-
-/** Remove every client idempotency header (any casing) from a request config. */
-function stripIdempotencyHeaders(headers: Record<string, any> | undefined): void {
-  if (!headers) return;
-  for (const k of Object.keys(headers)) {
-    const lower = k.toLowerCase();
-    if (lower === 'idempotency-key' || lower === 'x-idempotency-key' || lower === 'x-request-id') {
-      delete headers[k];
-    }
+/**
+ * The retry key the caller put in a JSON body (`idempotencyKey` or
+ * `idempotency_key`), if any. `data` is an object on the first attempt and the
+ * serialized JSON on a resend.
+ */
+function bodyRetryKey(data: unknown): string | undefined {
+  let body: any = data;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { return undefined; }
   }
+  const key = body?.idempotencyKey ?? body?.idempotency_key;
+  return typeof key === 'string' && key.trim() ? key.trim() : undefined;
 }
 
 /**
@@ -373,8 +357,24 @@ export type StreamQuestionQuery = EnhancedQuestionQuery & {
   thinkingSummary?: boolean;
 };
 
+/** Options of one question. */
+export interface QuestionRequestOptions {
+  /**
+   * Your own retry key, sent as `Idempotency-Key`. The same key with the same
+   * question within 6 hours gives back the first answer, free of charge.
+   */
+  idempotencyKey?: string;
+}
+
+/** The request config that carries the caller's own retry key, when one was given. */
+function idempotencyHeaders(key: string | undefined): { headers?: Record<string, string> } {
+  if (key === undefined) return {};
+  if (typeof key !== 'string' || !key.trim()) throw new ValidationError('idempotencyKey must be a nonblank string');
+  return { headers: { 'Idempotency-Key': key.trim() } };
+}
+
 /** Options for opening an answer stream. */
-export interface StreamRequestOptions {
+export interface StreamRequestOptions extends QuestionRequestOptions {
   /** Aborting stops the request and closes the stream. */
   signal?: AbortSignal;
 }
@@ -382,6 +382,8 @@ export interface StreamRequestOptions {
 function generationControlFields(query: QuestionGenerationControls): QuestionGenerationControls {
   const fields: QuestionGenerationControls = answerToolFields(query);
   if (query.images?.length) fields.images = encodeQuestionImages(query.images);
+  if (query.attachments?.length) fields.attachments = encodeQuestionFiles(query.attachments);
+  if (query.toolChoice) fields.toolChoice = query.toolChoice;
   if (query.speed) fields.speed = query.speed;
   if (query.version) fields.version = query.version;
   if (query.detail) fields.detail = query.detail;
@@ -393,14 +395,16 @@ function generationControlFields(query: QuestionGenerationControls): QuestionGen
 }
 
 /** The body of a question. An answer, a stream and a token count all send the same one. */
-function questionBody(query: CountTokensQuery, defaultLanguage: string): Record<string, unknown> {
+function questionBody(query: CountTokensQuery, defaultLanguage?: string): Record<string, unknown> {
+  const language = query.language || defaultLanguage;
   return {
     question: query.question,
     ...(query.birthDetails !== undefined && { birthDetails: query.birthDetails }),
-    language: query.language || defaultLanguage,
+    ...(language && { language }),
     ...(query.system && { system: query.system }),
     ...generationControlFields(query),
     ...(query.conversationId && { conversationId: query.conversationId }),
+    ...(query.memoryUserId && { memoryUserId: query.memoryUserId }),
     ...(query.partnerBirthDetails && { partnerBirthDetails: query.partnerBirthDetails }),
     ...(query.includeRemedies !== undefined && { includeRemedies: query.includeRemedies }),
     ...(query.category && { category: query.category }),
@@ -411,6 +415,12 @@ function questionBody(query: CountTokensQuery, defaultLanguage: string): Record<
     ...(query.systemPrompt !== undefined && { systemPrompt: query.systemPrompt }),
     ...(query.promptSystem && { promptSystem: query.promptSystem }),
   };
+}
+
+/** The API names the words of an answer `response`. */
+function withAnswer<T extends QuestionResponse>(reply: T): T {
+  const words = (reply as { response?: unknown } | undefined)?.response;
+  return reply && reply.answer === undefined && typeof words === 'string' ? { ...reply, answer: words } : reply;
 }
 
 /** Idempotency-Key rule shared by the multipart upload: 1-256 visible ASCII characters. */
@@ -646,10 +656,10 @@ export interface VedikaRequestOptions {
   /** Query-string parameters. */
   query?: Record<string, unknown>;
   /**
-   * A caller-retained retry key, sent as `Idempotency-Key`. Pass one only for
-   * an operation the API certifies for idempotency (its OpenAPI entry lists
-   * `Idempotency-Key` or `X-Idempotency-Key`). Elsewhere the API answers 422
-   * IDEMPOTENCY_NOT_SUPPORTED; the client then resends once without the key.
+   * A caller-retained retry key, sent as `Idempotency-Key`. Without one the
+   * client makes a new key for each call and keeps it across its own retries.
+   * Keep and pass your own to make a resend from your code a retry of the same
+   * call. Vastu scan operations refuse a key: their identity is in the body.
    */
   idempotencyKey?: string;
 }
@@ -660,13 +670,11 @@ export class VedikaClient {
   static readonly VASTU_OPERATION_CONTRACTS = VASTU_OPERATION_CONTRACTS;
   private client: AxiosInstance;
   private apiKey: string;
-  private defaultLanguage: string;
+  private defaultLanguage?: string;
   /** Maximum automatic retries for safe (idempotent) requests. 0 disables retry. */
   private maxRetries: number;
   /** The client-wide timeout in milliseconds; palm calls use the longer of this and the palm default. */
   private timeoutMs: number;
-  /** `method path` pairs the server refused with IDEMPOTENCY_NOT_SUPPORTED: never keyed again. */
-  private idempotencyUnsupported = new Set<string>();
 
   /**
    * Create a new Vedika API client
@@ -682,11 +690,11 @@ export class VedikaClient {
     }
 
     this.apiKey = options.apiKey;
-    this.defaultLanguage = options.language || 'en';
+    this.defaultLanguage = options.language;
     this.maxRetries = options.maxRetries ?? 3;
 
     const baseURL = options.baseUrl || 'https://api.vedika.io';
-    const timeout = options.timeout || 60000;
+    const timeout = options.timeout || 120000;
     this.timeoutMs = timeout;
 
     // Validate before creating a transport that holds credential headers.
@@ -700,7 +708,7 @@ export class VedikaClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
-        'User-Agent': 'vedika-javascript-sdk/4.2.0',
+        'User-Agent': 'vedika-javascript-sdk/4.3.0',
       },
       // Credential-routing hardening, NODE TRANSPORT ONLY: no redirect is
       // ever followed. Stripping auth headers is not enough, because a 307 or
@@ -742,25 +750,21 @@ export class VedikaClient {
       return config;
     });
 
-    // Attach a client idempotency key ONLY where the API accepts one: the
-    // operations certified in idempotency-policy.ts, the Vastu family, and
-    // billed Vastu GETs. Anywhere else on /v2 a key (or an X-Request-Id) is
-    // answered 422 IDEMPOTENCY_NOT_SUPPORTED, so a blanket key on every POST
-    // broke most calculator calls. A key the caller already set is never
-    // replaced. The SAME config object is reused across retries (see
+    // Every request carries a retry key, so a resend (ours or a proxy's) of a
+    // billed call is charged once. Vastu scan operations are the exception: the
+    // API refuses a key there and reads their identity from the body. A key the
+    // caller set is never replaced, and one named in the body is repeated in the
+    // header. The SAME config object is reused across retries (see
     // `this.client.request(config)` below), so the key stays identical for
     // every attempt of one logical call.
     this.client.interceptors.request.use((config) => {
       if (hasIdempotencyHeader(config.headers as any) || usesBodyIdentity(config.url)) return config;
-      const method = (config.method || 'get').toLowerCase();
-      const pathname = new URL(config.url || '', 'https://api.vedika.io').pathname;
-      if (this.idempotencyUnsupported.has(`${method} ${pathname}`)) return config;
-      const certified = certifiedIdempotencyHeaders(method, pathname);
-      if (certified || isVastuMutation(method, config.url) || isBilledVastuGet(method, config.url)) {
-        config.headers = config.headers || ({} as any);
-        const key = generateIdempotencyKey();
-        for (const name of certified ?? ['Idempotency-Key']) (config.headers as any)[name] = key;
-      }
+      const own = bodyRetryKey(config.data);
+      // A body key that no header can carry stays where it is: no second key is
+      // added beside it, and the call is not resent after a server error.
+      if (own !== undefined && !/^[\x21-\x7e]+$/.test(own)) return config;
+      config.headers = config.headers || ({} as any);
+      (config.headers as any)['Idempotency-Key'] = own ?? generateIdempotencyKey();
       return config;
     });
 
@@ -807,20 +811,7 @@ export class VedikaClient {
         // Anything already typed is final — surface it unchanged.
         if (error instanceof VedikaAPIError) throw error;
         const config: any = error.config;
-        const status = error.response?.status;
         const body = error.response ? await readErrorBody(error.response.data) : undefined;
-
-        // 422 IDEMPOTENCY_NOT_SUPPORTED: this endpoint is not certified for a
-        // key, and the server says "no charge was attempted". Resend ONCE
-        // without the key, and remember the route so it is never keyed again.
-        if (status === 422 && body?.code === 'IDEMPOTENCY_NOT_SUPPORTED' && config &&
-            !config.__idempotencyStripped && hasIdempotencyHeader(config.headers) && isReplayableTransport(config)) {
-          const pathname = new URL(config.url || '', 'https://api.vedika.io').pathname;
-          this.idempotencyUnsupported.add(`${(config.method || 'get').toLowerCase()} ${pathname}`);
-          stripIdempotencyHeaders(config.headers);
-          config.__idempotencyStripped = true;
-          return this.client.request(config);
-        }
 
         // maxRetries: retry BEFORE converting to a typed exception — once
         // handleError throws, the axios config is gone.
@@ -1011,12 +1002,13 @@ export class VedikaClient {
    * for (const page of timings.webSearch?.sources ?? []) console.log(page.title, page.url);
    * ```
    */
-  async askQuestion(query: QuestionQuery | EnhancedQuestionQuery): Promise<QuestionResponse> {
+  async askQuestion(query: QuestionQuery | EnhancedQuestionQuery, options?: QuestionRequestOptions): Promise<QuestionResponse> {
     const response = await this.client.post<QuestionResponse>(
       '/api/v1/astrology/query',
       questionBody(query, this.defaultLanguage),
+      idempotencyHeaders(options?.idempotencyKey),
     );
-    return response.data;
+    return withAnswer(response.data);
   }
 
   /**
@@ -1046,13 +1038,13 @@ export class VedikaClient {
     }
     const response = await this.client.post<QuestionResponse & { conversationId?: string }>('/api/v1/astrology/query', {
       question: query.question,
-      language: query.language || this.defaultLanguage,
+      ...((query.language || this.defaultLanguage) && { language: query.language || this.defaultLanguage }),
       ...(query.report !== undefined && { vastuContext: { report: query.report } }),
       ...(query.reportRef !== undefined && { vastuContext: { reportRef: { type: query.reportRef.type, id: query.reportRef.id } } }),
       ...(query.conversationId && { conversationId: query.conversationId }),
       ...generationControlFields(query),
     });
-    return response.data;
+    return withAnswer(response.data);
   }
 
   /**
@@ -1142,6 +1134,7 @@ export class VedikaClient {
           responseType: 'stream',
           ...streamAdapter(),
           ...(options?.signal && { signal: options.signal }),
+          ...idempotencyHeaders(options?.idempotencyKey),
         }
       );
     } catch (error) {
@@ -1172,17 +1165,19 @@ export class VedikaClient {
    * ```
    */
   async getBirthChart(query: BirthChartQuery): Promise<BirthChart> {
+    const ayanamsa = query.ayanamsa || 'lahiri';
     const response = await this.client.post<BirthChart>('/api/v1/chart', {
       birthDetails: {
         datetime: query.datetime,
         latitude: query.latitude,
         longitude: query.longitude,
         timezone: query.timezone || 'UTC',
+        ayanamsa,
       },
-      ayanamsa: query.ayanamsa || 'lahiri',
+      ayanamsa,
     });
 
-    return response.data;
+    return replies.birthChart(response.data, ayanamsa);
   }
 
   /**
@@ -1205,8 +1200,7 @@ export class VedikaClient {
       ...birthDetails,
     });
 
-    const _body = response.data as any;
-    return (_body && _body.data !== undefined ? _body.data : _body);
+    return replies.dashas(response.data);
   }
 
   /**
@@ -1232,11 +1226,11 @@ export class VedikaClient {
       person2: query.person2,
     });
 
-    return response.data;
+    return replies.compatibility(response.data);
   }
 
   /**
-   * Detect 300+ astrological yogas
+   * Find the Jaimini rajayogas of a birth chart. The list is often empty.
    *
    * @param birthDetails - Birth information
    * @returns Promise resolving to detected yogas
@@ -1256,12 +1250,11 @@ export class VedikaClient {
       ...birthDetails,
     });
 
-    const _body = response.data as any;
-    return (_body && _body.data !== undefined ? _body.data : _body);
+    return replies.rajayogas(response.data);
   }
 
   /**
-   * Analyze doshas (Kaal Sarp, Mangal, Sade Sati, etc.)
+   * Analyze doshas (Kaal Sarp, Mangal, Pitra and others). Sade Sati is not part of it: use getSadeSati().
    *
    * @param birthDetails - Birth information
    * @returns Promise resolving to dosha analysis
@@ -1281,8 +1274,7 @@ export class VedikaClient {
       ...birthDetails,
     });
 
-    const _body = response.data as any;
-    return (_body && _body.data !== undefined ? _body.data : _body);
+    return replies.doshas(response.data);
   }
 
   /**
@@ -1310,8 +1302,7 @@ export class VedikaClient {
       eventType: query.eventType,
     });
 
-    const _body = response.data as any;
-    return (_body && _body.data !== undefined ? _body.data : _body);
+    return replies.muhurtha(response.data, query.date, query.eventType);
   }
 
   /**
@@ -1336,8 +1327,7 @@ export class VedikaClient {
       birthDate: query.birthDate,
     });
 
-    const _body = response.data as any;
-    return (_body && _body.data !== undefined ? _body.data : _body);
+    return replies.numerology(response.data);
   }
 
   // ═══════════════════════════════════════════
@@ -2040,8 +2030,8 @@ export class VedikaClient {
   /**
    * POST a palm route. Palm calls are slow, so the timeout is at least
    * {@link PALM_DEFAULT_TIMEOUT_MS} unless the caller sets one. The paid routes
-   * get a retry key from the policy in idempotency-policy.ts (or the caller's
-   * own), which is what makes an automatic retry safe.
+   * carry a retry key (the caller's own, or one made for the call), which is
+   * what makes an automatic retry safe.
    */
   private async palmPost<T>(
     path: string,
@@ -2198,14 +2188,13 @@ export class VedikaClient {
     /** Get Chinese zodiac animal for a year */
     zodiacAnimal: async (year: number): Promise<ChineseZodiac> => {
       const response = await this.client.post<ChineseZodiac>('/v2/chinese/zodiac-animal', { year });
-      return response.data;
+      return replies.zodiacAnimal(response.data);
     },
 
     /** Get BaZi (Four Pillars of Destiny) chart */
     bazi: async (birthDetails: V2Query): Promise<BaZiChart> => {
       const response = await this.client.post<BaZiChart>('/v2/chinese/bazi/chart', birthDetails);
-      const _body = response.data as any;
-        return (_body && _body.data !== undefined ? _body.data : _body);
+      return replies.bazi(response.data);
     },
 
     /** Feng Shui sub-domain */
@@ -2216,8 +2205,7 @@ export class VedikaClient {
           birthYear,
           gender,
         });
-        const _body = response.data as any;
-        return (_body && _body.data !== undefined ? _body.data : _body);
+        return replies.kua(response.data);
       },
     },
   };
@@ -2229,13 +2217,13 @@ export class VedikaClient {
       const response = await this.client.post<Hexagram>('/v2/iching/cast', {
         ...(question && { question }),
       });
-      return response.data;
+      return replies.hexagram(response.data);
     },
 
     /** Get daily I Ching hexagram */
     daily: async (): Promise<Hexagram> => {
       const response = await this.client.get<Hexagram>('/v2/iching/daily');
-      return response.data;
+      return replies.hexagram(response.data);
     },
   };
 
@@ -2244,13 +2232,13 @@ export class VedikaClient {
     /** Get crystals recommended for a zodiac sign */
     byZodiac: async (sign: string): Promise<Crystal[]> => {
       const response = await this.client.get<Crystal[]>(`/v2/crystals/by-zodiac/${pathSegment('sign', sign)}`);
-      return response.data;
+      return replies.crystals(response.data);
     },
 
     /** Get full crystal catalog */
     catalog: async (): Promise<Crystal[]> => {
       const response = await this.client.get<Crystal[]>('/v2/crystals/catalog');
-      return response.data;
+      return replies.crystals(response.data);
     },
   };
 
@@ -2259,7 +2247,7 @@ export class VedikaClient {
     /** Get full Human Design body graph chart */
     chart: async (birthDetails: V2Query): Promise<BodyGraph> => {
       const response = await this.client.post<BodyGraph>('/v2/human-design/chart', birthDetails);
-      return response.data;
+      return replies.bodyGraph(response.data);
     },
 
     /** Get Human Design type summary */
@@ -2277,7 +2265,7 @@ export class VedikaClient {
         person1,
         person2,
       });
-      return response.data;
+      return replies.unifiedMatch(response.data);
     },
 
     /** Check dosha cancellation between two charts */
@@ -2286,7 +2274,7 @@ export class VedikaClient {
         person1,
         person2,
       });
-      return response.data;
+      return replies.doshaCancellation(response.data);
     },
   };
 
@@ -2295,19 +2283,19 @@ export class VedikaClient {
     /** Get personalized mantra recommendation */
     mantra: async (birthDetails: V2Query): Promise<MantraResult> => {
       const response = await this.client.post<MantraResult>('/v2/spiritual/mantra', birthDetails);
-      return response.data;
+      return replies.mantra(response.data);
     },
 
     /** Get recommended deity for worship */
     deity: async (birthDetails: V2Query): Promise<DeityResult> => {
       const response = await this.client.post<DeityResult>('/v2/spiritual/deity', birthDetails);
-      return response.data;
+      return replies.deity(response.data);
     },
 
     /** Get past life karmic indicators */
     pastLife: async (birthDetails: V2Query): Promise<PastLifeResult> => {
       const response = await this.client.post<PastLifeResult>('/v2/spiritual/past-life', birthDetails);
-      return response.data;
+      return replies.pastLife(response.data);
     },
   };
 
@@ -2358,8 +2346,7 @@ export class VedikaClient {
         longitude: birthDetails.longitude,
         timezone: birthDetails.timezone || offsetFromDatetime(birthDetails.datetime),
       });
-      const _body = response.data as any;
-        return (_body && _body.data !== undefined ? _body.data : _body);
+      return replies.health(response.data);
     },
   };
 
@@ -2374,8 +2361,7 @@ export class VedikaClient {
         longitude: birthDetails.longitude,
         timezone: birthDetails.timezone || offsetFromDatetime(birthDetails.datetime),
       });
-      const _body = response.data as any;
-        return (_body && _body.data !== undefined ? _body.data : _body);
+      return replies.career(response.data);
     },
   };
 
@@ -2503,9 +2489,57 @@ export class VedikaClient {
     return this.request<T>('POST', path, { ...options, body });
   }
 
+  /** Read one conversation back with its messages. */
+  async getConversation(conversationId: string): Promise<Record<string, any>> {
+    return this.request('GET', `/api/v1/conversations/${pathSegment('conversationId', conversationId)}`);
+  }
+
   /** Delete a conversation */
   async deleteConversation(conversationId: string): Promise<void> {
     await this.client.delete(`/api/v1/conversations/${pathSegment('conversationId', conversationId)}`);
+  }
+
+  /**
+   * Keep a conversation for that many hours more, 1 to 8760. Free. One that has already
+   * expired is not reopened: the error's code is `CONVERSATION_EXPIRED` (410).
+   */
+  async extendConversation(conversationId: string, hours = 24): Promise<void> {
+    await this.request('POST', `/api/v1/conversations/${pathSegment('conversationId', conversationId)}/extend`, { body: { hours } });
+  }
+
+  /**
+   * Make the older messages of a long conversation into a summary now. Free. The API does
+   * it by itself when a conversation needs it; `reason` says what happened.
+   */
+  async compactConversation(conversationId: string): Promise<{
+    conversationId: string;
+    compacted: boolean;
+    reason: 'compacted' | 'nothing_to_compact' | 'not_available' | 'failed';
+    tokensBefore: number | null;
+    tokensAfter: number | null;
+  }> {
+    return this.request('POST', `/api/v1/conversations/${pathSegment('conversationId', conversationId)}/compact`);
+  }
+
+  /**
+   * Read what is saved for one of your end users, the `memoryUserId` you send with
+   * their questions. Free. A `MEMORY_NOT_FOUND` error (404) means nothing is saved.
+   */
+  async getMemory(memoryUserId: string): Promise<SavedMemory> {
+    return this.request('GET', memoryPath(memoryUserId));
+  }
+
+  /**
+   * Replace what is saved for one of your end users, up to 6,000 characters. Free.
+   * Cross-chat memory must be on for the key (dashboard, AI defaults).
+   */
+  async replaceMemory(memoryUserId: string, text: string): Promise<SavedMemory> {
+    return this.request('PUT', memoryPath(memoryUserId), { body: { text } });
+  }
+
+  /** Delete what is saved for one of your end users. Free, and works with memory off too. */
+  async deleteMemory(memoryUserId: string): Promise<{ memoryUserId: string; deleted: boolean }> {
+    return this.request('DELETE', memoryPath(memoryUserId));
   }
 
   /**
@@ -2645,18 +2679,7 @@ export class VedikaClient {
 
     // Binary audio path (audio/wav or audio/mpeg) — parse metadata header.
     const metaHeader = response.headers['x-vedika-voice-meta'] as string | undefined;
-    let meta: VoiceMetaHeader | undefined;
-    if (metaHeader) {
-      try {
-        // atob is browser-only; Buffer.from is Node. Detect and fall back.
-        const decoded = typeof atob === 'function'
-          ? atob(metaHeader)
-          : Buffer.from(metaHeader, 'base64').toString('utf-8');
-        meta = JSON.parse(decoded) as VoiceMetaHeader;
-      } catch {
-        meta = undefined;
-      }
-    }
+    const meta: VoiceMetaHeader | undefined = metaHeader ? replies.voiceMeta(metaHeader) : undefined;
 
     return {
       kind: 'binary',

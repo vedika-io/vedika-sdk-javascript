@@ -6,7 +6,7 @@
  */
 
 export { VedikaClient } from './client';
-export type { StreamQuestionQuery, StreamRequestOptions } from './client';
+export type { StreamQuestionQuery, StreamRequestOptions, QuestionRequestOptions } from './client';
 export { QuestionStream, parseStreamEvent, askUserReplyText } from './stream-events';
 export type {
   AnswerStep,
@@ -19,11 +19,16 @@ export type {
   StreamEvent,
 } from './stream-events';
 export type {
+  AnswerCard,
   AnswerChart,
+  AnswerFile,
+  AnswerLimited,
+  AnswerShow,
   AnswerTool,
   AnswerToolCalls,
   AnswerToolResult,
   AnswerToolUse,
+  AnswerToolUseDelta,
 } from './agent-tools';
 // Adds `createVoiceCall` to VedikaClient.
 import './voice-call';
@@ -35,7 +40,7 @@ export type {
   VastuCaptureMergeResult,
   VastuRoomScanClient,
 } from './vastu-room-capture';
-export type { VastuRoomCapture, VastuArCaptureMergeRequest } from './types';
+export type { SavedMemory, VastuRoomCapture, VastuArCaptureMergeRequest } from './types';
 
 export type {
   VastuDrawingSheetRequest, VastuDrawingSheetData, VastuDrawingSheetResponse,
@@ -181,6 +186,8 @@ export type { VedikaErrorDetails, RateLimitDetails, InsufficientCreditsDetails, 
 export type { VedikaRequestOptions, VedikaHttpMethod } from './client';
 export { encodeQuestionImage, ImageInputErrorCode, MAX_QUESTION_IMAGES } from './question-images';
 export type { QuestionImage } from './question-images';
+export { AttachmentInputErrorCode, encodeQuestionFile } from './question-files';
+export type { QuestionFile, QuestionFileBlock, QuestionFileType } from './question-files';
 export {
   PalmErrorCode,
   PALM_DEFAULT_TIMEOUT_MS,
@@ -192,6 +199,7 @@ export type {
   PalmHand,
   PalmImage,
   PalmHandPhoto,
+  PalmBirthDetails,
   PalmReadRequest,
   PalmCallOptions,
   PalmFeature,
@@ -217,7 +225,7 @@ export type {
 } from './palmistry';
 
 // Package metadata
-export const VERSION = '4.2.0';
+export const VERSION = '4.3.0';
 export const AUTHOR = 'Vedika Intelligence';
 export const HOMEPAGE = 'https://vedika.io';
 

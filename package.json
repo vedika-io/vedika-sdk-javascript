@@ -1,6 +1,6 @@
 {
   "name": "@vedika-io/sdk",
-  "version": "4.2.0",
+  "version": "4.3.0",
   "description": "JavaScript SDK for Vedika astrology APIs, structured calculations and conversational readings",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

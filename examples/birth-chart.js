@@ -28,7 +28,7 @@ function printPlanet(planet) {
 function printHouse(house) {
   console.log(
     `  House ${String(house.number).padStart(2)} → ${house.sign.padEnd(12)} ` +
-    `| ${house.degree.toFixed(2)}° | Lord: ${house.lord}`
+    `| Lord: ${house.lord}`
   );
 }
 
@@ -66,7 +66,7 @@ async function main() {
     chart.planets.forEach(printPlanet);
 
     // Houses
-    console.log('\n🏠 House Cusps:');
+    console.log('\n🏠 Houses:');
     console.log('  ' + '-'.repeat(56));
     chart.houses.forEach(printHouse);
 

@@ -53,7 +53,7 @@ const birthDetails = {
 const response = await client.askQuestion({
   question: 'What are my career prospects for this year?',
   birthDetails,
-  language: 'en',  // See the language codes and route-specific coverage below
+  // language: 'hi',  // Leave it out and the answer comes in the question's own language.
   speed: 'standard'  // 'fast', 'standard' (default), 'eco' or 'pro-ultra'; availability varies by route and plan
 });
 
@@ -186,14 +186,14 @@ const compatibility = await client.checkCompatibility({
 });
 
 console.log(`Total score: ${compatibility.totalScore}/36`);
-console.log(`Compatibility: ${compatibility.level}`);
+console.log(`Compatibility: ${compatibility.compatibilityLevel}`);
 ```
 
 ### 🌟 Yoga Detection
 
 ```javascript
-// Detect 300+ astrological yogas
-const yogas = await client.detectYogas({ birthDetails: birthInfo });
+// Jaimini rajayogas of a birth chart (the list is often empty)
+const yogas = await client.detectYogas(birthInfo);
 
 console.log(`Found ${yogas.yogas.length} yogas:`);
 yogas.yogas.forEach(yoga => {
@@ -204,8 +204,8 @@ yogas.yogas.forEach(yoga => {
 ### ⚠️ Dosha Analysis
 
 ```javascript
-// Check for Kaal Sarp, Mangal, Sade Sati doshas
-const doshas = await client.analyzeDoshas({ birthDetails: birthInfo });
+// Check for Kaal Sarp, Mangal and Pitra dosha (for Sade Sati: client.getSadeSati)
+const doshas = await client.analyzeDoshas(birthInfo);
 
 if (doshas.kaalSarpDosha.present) {
   console.log('Kaal Sarp Dosha detected');
@@ -224,8 +224,10 @@ const muhurtha = await client.getMuhurtha({
   eventType: 'wedding'
 });
 
-console.log(`Auspicious times: ${muhurtha.goodTimes}`);
-console.log(`Inauspicious times: ${muhurtha.badTimes}`);
+console.log(`Best time: ${muhurtha.bestTime}`);
+muhurtha.goodTimes.forEach(time => {
+  console.log(`${time.startTime} to ${time.endTime}: ${time.reason}`);
+});
 ```
 
 ### 🔢 Numerology
@@ -482,9 +484,9 @@ require('fs').writeFileSync('palm-report.pdf', pdf);
 await client.palmistry.deleteReading(readingId); // free
 ```
 
-- **Photos**: pass a `Buffer` or `Uint8Array`, an `ArrayBuffer`, a file path (Node), a `data:` URI or `{ base64 }`. JPEG, PNG, WebP and GIF up to 5 MB each. The SDK does the base64 encoding.
+- **Photos**: pass a `Buffer` or `Uint8Array`, an `ArrayBuffer`, a file path (Node), a `data:` URI or `{ base64 }`. JPEG, PNG, WebP and GIF up to 5 MB each for palm readings (a Pro Ultra question takes up to 600 photos, 10 MB each as base64, in a 25 MB request). The SDK does the base64 encoding.
 - **Timeout**: palm calls are slow, so they wait up to 180 seconds by default (or your client `timeout`, if that is longer). Pass `{ timeout: ms }` as the last argument to change it for one call.
-- **Retries**: the paid palm calls carry a retry key (made for you, or pass `{ idempotencyKey }`), so a resend after a dropped connection or a 5xx is never charged twice. `deleteReading` is not resent automatically.
+- **Retries**: every palm call carries a retry key (made for you, or pass `{ idempotencyKey }`), so a resend after a dropped connection or a 5xx is never charged twice.
 - **Errors**: a photo that is not a palm, or too unclear, is a `ValidationError` (422, not charged) with code `PALM_NOT_DETECTED` or `PALM_IMAGE_UNCLEAR`; `palmRetakeTips(error)` gives tips for a better photo. A bad language is a 400 `INVALID_LANG_PARAM`, an oversized request a 413 `PAYLOAD_TOO_LARGE`, an unknown, expired or foreign id a 404 `PALM_READING_NOT_FOUND` (all `VedikaAPIError` with `statusCode` and `code`; the codes are in `PalmErrorCode`). A 429 is a `RateLimitError`.
 - **Billing**: the charge is on the response envelope, `reading.__envelope.billing`.
 - **Test free in the sandbox**: the typed methods call the live routes and need a live key; a `vk_sandbox_` key gets `403 SANDBOX_KEY_SCOPE` from them. To try palm without a charge, send the same bodies to the sandbox routes (`/sandbox/v2/palmistry/ai-reading`, `ask`, `compatibility`, `with-chart`, `report-pdf` and `delete-reading`) with `client.request`. They return sample readings and charge nothing:
@@ -528,6 +530,8 @@ const response = await client.askQuestion({
 - 🌍 Other: English (`en`), Spanish (`es`), French (`fr`), German (`de`), Italian (`it`),
   Portuguese (`pt`), Russian (`ru`), Arabic (`ar`), Persian (`fa`), Chinese (`zh`),
   Japanese (`ja`), Korean (`ko`), Vietnamese (`vi`), Indonesian (`id`), Malay (`ms`)
+
+Leave it out and the answer comes in the question's own language.
 
 Pass one of the codes above. An unrecognised code is not rejected, and the language of the
 answer is then not guaranteed, so validate the code on your side.
@@ -573,6 +577,8 @@ const link = await client.createVoiceCall({ language: 'hi', ttlSeconds: 600 });
 // The token is a credential: do not log it.
 ```
 
+A link can also name a saved `agent`, a `voice`, a speech `model` and a `speed` (0.7 to 1.2).
+
 `askVoice()` takes `persona` to pick the voice of a spoken answer.
 
 ### Speed Modes
@@ -607,7 +613,7 @@ this table except `effort`.
 | `version` | Standard only. The legacy labels `'2.5'` and `'2'` both use the same unified engine as an unversioned Standard request. |
 | `detail` | Answer length. Choose `'brief'`, `'standard'` or `'detailed'`. Without an explicit `effort`, Pro Ultra also uses `detail` to choose reasoning depth. |
 | `effort` | Reasoning depth for questions on Pro Ultra and Standard on the unified engine, including Standard with `version: '2.5'`. Choose `'low'`, `'medium'`, `'high'` or `'max'`. Omit it to keep the tier's rule. |
-| `maxTokens` | Integer output-token limit, 1 to 4000 (1 to 8192 on `eco`). Default 2500 (2000 on `fast`, 8192 on `eco`) when you set neither `maxTokens` nor `detail`. A whole number outside the range is clamped to it. |
+| `maxTokens` | Integer output-token limit, 1 to 4000 (1 to 8192 on `eco`, 1 to 128,000 on `pro-ultra`). Default 2500 (2000 on `fast`, 8192 on `eco` and `pro-ultra`) when you set neither `maxTokens` nor `detail`. A whole number outside the range is clamped to it. |
 | `stop` | One string, or 1 to 4 strings of 1 to 64 characters each. All tiers accept it, including Standard with either version label. |
 | `seed` | Integer sampling hint for `'fast'` and `'eco'`. Identical output is not guaranteed. Standard accepts and ignores it with or without a version. Pro Ultra refuses it. |
 
@@ -696,11 +702,10 @@ if (answer.metadata?.truncated) {
 }
 ```
 
-On Pro Ultra, `maxTokens` is the answer budget and the service adds room for
-reasoning on top of it. Reasoning is billed as output only when it is used, so
-one request can bill up to `maxTokens` plus 8,192 output tokens;
-`metadata.usage` and `metadata.cost` report what was actually used. A question
-that uses even that room before any text is written is never charged: with a
+On Pro Ultra, `maxTokens` covers the written answer and goes up to 128,000. Thinking
+is extra and billed as output; the two together never pass 128,000.
+`metadata.usage` and `metadata.cost` report what was actually used. A question that spends all its
+tokens on thinking, before any text is written, is never charged: with a
 birth chart you get the response above (`budget_truncated`, with a chart-only
 answer), without one the 400 `OUTPUT_BUDGET_EXHAUSTED`.
 
@@ -722,7 +727,7 @@ console.log(answer.webSearch?.searches, answer.webSearch?.priceUsd);
 | --- | --- |
 | `webSearch` | `true` lets the answer search the web and read pages. The model decides on each turn whether a search helps, so `searches` can be 0. Each search costs USD 0.02, at most 5 for one answer. Works on Pro Ultra; the other speeds ignore it. |
 | `systemPrompt` | Your own instructions for the assistant (Enterprise). Leave it out to use the default saved on your key or account; send `''` to skip that default. |
-| `promptSystem` | The answer style: `'vedic'`, `'kp'`, `'western'`, `'vastu'`, `'numerology'`, `'faith'` or `'general'`. Without it the style is picked from the question. |
+| `promptSystem` | The answer style: `'vedic'`, `'kp'`, `'western'`, `'vastu'`, `'numerology'`, `'faith'` or `'general'`. Without it the style is picked from the question. On Pro Ultra `'vedic'`, `'western'`, `'kp'` and `'vastu'` also pick the chart system when `system` is not set, and it is kept with the chat. |
 | `thinkingSummary` | Streams only. `true` adds a short note on how the model reasoned. Standard and Pro Ultra give one, though not on every turn. |
 
 ### Models, prices and token counts
@@ -765,7 +770,7 @@ for await (const chunk of client.askQuestionStream({
   process.stdout.write(chunk);
 }
 
-// Events: 'started', 'progress', 'stage_completed', 'clause', 'chart', 'ask_user', 'tool_use', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
+// Events: 'started', 'progress', 'stage_completed', 'clause', 'chart', 'card', 'file', 'ask_user', 'tool_use_delta', 'tool_use', 'data_sources', 'billing_completed', 'billing_error', 'completed', 'error'
 ```
 
 #### Typed events, the final answer and cancelling
@@ -796,7 +801,7 @@ event. Pass `conversationId` in the query to continue a conversation; both
 
 #### When the model asks you a question (`ask_user`)
 
-In agent mode the model may ask the person a question instead of guessing. The
+On Pro Ultra the model may ask the person a question instead of guessing. The
 `ask_user` event carries 1 to 4 questions, each with 2 to 4 options (`label` up
 to 40 characters, optional `description`, `recommended` and `preview`). Show
 them, then send the pick as the next question on the same conversation; the
@@ -815,14 +820,80 @@ if (first.askUser) {
 }
 ```
 
-#### Your own tools, and charts (agent mode preview)
+On Pro Ultra every new request gets a new answer. Only a repeat of the same
+request with the same `Idempotency-Key` within 6 hours returns the same answer, free.
 
-Agent mode is a preview that Vedika switches on per API key. On any other key
-the API ignores `tools`, and no `chart` or `tool_use` event is sent.
+#### Files with a question
 
-Name up to 16 tools with a question. When the answer needs one, the turn stops
+Send files, such as an old reading as a PDF, and the answer uses them. A file is
+a PDF or plain text (`text/plain`, `text/csv`, `text/markdown` or
+`application/json`). There is no limit on the number of files or pages beyond the
+25 MB request body, and all of it must fit in what one question holds (1,000,000
+tokens). Send a larger PDF by https link: a block with
+`source: {type: "url", url: ...}`. Needs speed `pro-ultra`. A refused file is not
+charged; `AttachmentInputErrorCode` names the reasons.
+
+```javascript
+const reading = await client.askQuestion({
+  question: 'What did this reading say about my career, and does my chart agree?',
+  birthDetails,
+  speed: 'pro-ultra',
+  attachments: [{
+    data: await fs.promises.readFile('reading-2024.pdf'),
+    mediaType: 'application/pdf',
+    title: 'reading-2024.pdf',
+  }],
+});
+```
+
+#### Charts, drawings and cards beside the answer
+
+Name what your app can show in `show`: `chart` (a drawn birth, transit or dasha
+chart), `art` (a drawn planet or sign) and `card` (the result of one
+calculation). The model makes one only when you name it and it helps the answer.
+With `file` it makes a sheet or document when the person asks for one. You get its
+content in `files`, and your app builds the .xlsx or .docx.
+Leave `show` out and the answer is words only. Needs `speed: 'pro-ultra'`.
+
+```javascript
+const shown = await client.askQuestion({
+  question: 'Show me my birth chart and explain my Moon',
+  birthDetails,
+  speed: 'pro-ultra',
+  show: ['chart', 'card'],
+});
+for (const chart of shown.charts ?? []) showImage(chart.dataUrl, chart.alt);  // an SVG data URL
+for (const card of shown.cards ?? []) showCard(card.tool, card.data);         // the calculation's own result
+```
+
+On a stream they arrive as `chart`, `card` and `file` events before `completed`, and on
+`finalAnswer()`. A `tool_use_delta` event shows a tool's input as it is written;
+run calls only from `tool_use`.
+
+#### Memory for each of your users
+
+Send your own id for the end user as `memoryUserId`. With cross-chat memory on for
+the key (dashboard, AI defaults), the next chat can use what was saved for that id.
+You can read, correct and delete it:
+
+```javascript
+await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', memoryUserId: 'user_42' });
+
+const saved = await client.getMemory('user_42');               // { memoryUserId, text, updatedAt }
+await client.replaceMemory('user_42', 'Prefers short answers in Hindi.');
+await client.deleteMemory('user_42');                          // works with memory off too
+```
+
+#### Your own tools
+
+Tools need speed `pro-ultra`. Name your tools with a question: names are 1 to 128
+letters, digits, `_` or `-`, and the input schema can be any schema the model API
+takes. `toolChoice` says which tool the model may or must call. You can also send the model
+API's own tools that your app runs, with a `type` that starts with `bash_`,
+`text_editor_`, `computer_`, `browser_`, `memory_` or `wait_`, and with their own keys, which are sent as written.
+The `computer_toolset_20260801` and `browser_toolset_20260801` toolsets take no `name`, and their calls carry `toolsetName`. When the answer needs a tool, the turn stops
 and the call comes back; run it in your app and send the same question again
-with the result. `input` always matches your `inputSchema`. A turn waits one
+with the result. `input` is what the model wrote: check it before you use it. A turn waits one
 hour for its results. Each request is charged for its own answer work only;
 your tool's run is never charged.
 
@@ -848,13 +919,10 @@ while (result.toolCalls) {
   result = await (await client.streamQuestion(next)).finalAnswer();
 }
 console.log(result.answer);
-for (const chart of result.charts ?? []) showImage(chart.dataUrl, chart.alt);
 ```
 
-Ask for a chart ("show me my kundli", "draw my transits", "show my dasha
-periods") and the picture arrives as a `chart` event, an SVG data URL, before
-`completed`. `askQuestion` returns the same data as `charts`, `stopReason`,
-`toolTurnId` and `toolUses` on the answer.
+`askQuestion` returns the same calls as `stopReason`, `toolTurnId` and `toolUses`
+on the answer.
 
 Every failed call now carries `error.requestId` and `error.rateLimit` (from the
 `x-request-id` and `x-ratelimit-*` headers) when the server answered.
@@ -901,6 +969,8 @@ Every `VedikaAPIError` carries `statusCode`, the API's machine-readable `code` (
 
 ### Retries and idempotency
 
+`askQuestion`, `streamQuestion` and `askQuestionStream` take your own key as the second argument: `client.askQuestion(query, { idempotencyKey: 'order-123-question' })`. The same key with the same question within 6 hours returns the first answer, free.
+
 The client retries only when a repeat cannot charge you twice, and it reads the API's JSON error `code`, never the rate-limit headers.
 
 | Failure | Behaviour |
@@ -911,11 +981,10 @@ The client retries only when a repeat cannot charge you twice, and it reads the 
 | 429 `DAILY_LIMIT_EXCEEDED` | Never retried. `DailyLimitExceededError`: the allowance is gone until tomorrow. |
 | 429 `MONTHLY_SPEND_LIMIT_REACHED` | Never retried. `RateLimitError` with `code` `MONTHLY_SPEND_LIMIT_REACHED`: the account's monthly spend limit is reached and clears only in the new month, or when the owner raises or removes it under Billing. |
 | 400 (any code, including `CONTROL_UNSUPPORTED_FOR_TIER`, `DETAIL_BUDGET_CONFLICT`, `STOP_MATCHED_BEFORE_ANSWER` and `OUTPUT_BUDGET_EXHAUSTED`) | Never retried, and the SDK never changes your settings to make a retry fit. The request was refused before billing; change it and send it again. |
-| 502 / 503 / 504 or a dropped connection | Retried for GETs and for requests that carry an idempotency key. A billed POST without a key is not retried. |
+| 502 / 503 / 504 or a dropped connection | Retried under the same idempotency key, so a billed call is charged once. |
 | 503 `PRO_ULTRA_UNAVAILABLE` | Retried like any 503: `askQuestion` and `askVastuReport` carry a key, so they are sent again, always on Pro Ultra. After the last retry it is raised as `ProUltraUnavailableError` with `retryAfter`. `askQuestionStream` is never retried. |
-| 422 `IDEMPOTENCY_NOT_SUPPORTED` | The endpoint takes no key. The request is resent once without it (no charge was attempted) and that route is not keyed again. |
 
-The API accepts an idempotency key only on certified operations (their OpenAPI entry lists `Idempotency-Key` or `X-Idempotency-Key`) and on the Vastu family. The client attaches a key by itself only there. Elsewhere it sends none: a key, or a custom `X-Request-Id`, on a calculator route is answered 422. To protect a call you retry yourself, pass your own key to a certified operation: `client.post('/v2/reports/prebuilt/generate', body, { idempotencyKey: 'order-123' })`.
+Every billed route takes a retry key. The client makes one `Idempotency-Key` for each call and keeps it across its own retries; the Vastu scan operations are the exception, since they are identified by `scanId` or `requestId` in the body. A key you set yourself is never replaced. To make a call you resend from your own code count once, keep your own key and pass it each time: `client.post('/v2/reports/prebuilt/generate', body, { idempotencyKey: 'order-123' })`.
 
 ### Any other endpoint
 
@@ -956,10 +1025,10 @@ VEDIKA_API_KEY=vk_live_...
 const client = new VedikaClient({
   apiKey: 'vk_live_...',
   baseUrl: 'https://api.vedika.io',  // Optional -- only this origin or loopback (see below)
-  timeout: 60000,  // Request timeout in milliseconds
+  timeout: 120000, // Request timeout in milliseconds
   maxRetries: 3,  // Safe retries only (see Retries and idempotency)
   cacheEnabled: true,  // No effect; caching is automatic
-  language: 'en',  // Default language for responses
+  // language: 'hi',  // Default language for responses. Leave it out and the answer comes in the question's own language.
   allowInsecureHttp: false  // Legacy option; cannot enable custom origins or remote HTTP
 });
 ```
@@ -1029,7 +1098,7 @@ https://github.com/vedika-io/vedika-sdk-javascript/tree/main/examples
 - `basic-chatbot.js` - Simple conversational astrology bot
 - `birth-chart.js` - Complete birth chart generation
 - `streaming.js` - Real-time streaming responses
-- `ask-user.js` - Agent mode: answer the model's question and continue the conversation
+- `ask-user.js` - Answer the model's question and continue the conversation
 - `vastu.js` - Vastu mandala projection, room placement, and scoring
 - `room-scan.js` - Upload a finished room scan and show the floor merge rule (a dry run unless you pass `--live`)
 - `palmistry.js` - Read a palm photo, ask in Hinglish, save the PDF report and delete the reading
@@ -1058,7 +1127,7 @@ For complex queries, increase timeout:
 ```javascript
 const client = new VedikaClient({
   apiKey: '...',
-  timeout: 120000  // 2 minutes
+  timeout: 180000  // 3 minutes
 });
 ```
 
@@ -1125,6 +1194,6 @@ JSON responses and SSE `completed` events may include optional `metadata.safety`
 
 This marker describes actual current or earlier owned **user** crisis context. Model-output refusal, generic filtering, and classifier outage alone do not create it. `source` is `current_user` or `prior_user`; `imminent` is a boolean. Existing consumers may ignore this optional field.
 
-For a new ordinary question after earlier user distress, the normal answer and receipt are preserved. On a complete answer, `supportCard` contains the existing full localized support copy; show it as a separate nonblocking card alongside the answer. Do not append it to the answer, replace the answer, or infer a charge from this metadata. Current crisis and neutral follow-ups return the full free card in the primary response, with no `supportCard` duplication.
+For a new ordinary question after earlier user distress, the normal answer and receipt are preserved. On a complete answer, `supportCard` contains the existing full localized support copy; show it as a separate nonblocking card alongside the answer. Do not append it to the answer, replace the answer, or infer a charge from this metadata. Current crisis and neutral follow-ups return the full free card in the primary response, with no `supportCard` duplication. Vedika Pro Ultra (`speed: "pro-ultra"`) sends no such card and no `metadata.safety`: the model answers the message itself.
 
 JavaScript reads `response.metadata?.safety`; Python reads `response.safety` (also retained under `response.raw["metadata"]["safety"]`). SSE callers read the same object from the raw `completed` payload. A crisis card returned during conversation-store failure carries `metadata.degradedReason="conversation_memory_unavailable"`; the API does not claim the crisis counter was saved. A neutral request whose conversation authority cannot be read fails with `CONVERSATION_STORE_UNAVAILABLE` and no answer charge.
