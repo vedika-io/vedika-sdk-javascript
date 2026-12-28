@@ -225,7 +225,7 @@ export type {
 } from './palmistry';
 
 // Package metadata
-export const VERSION = '4.3.0';
+export const VERSION = '4.3.1';
 export const AUTHOR = 'Vedika Intelligence';
 export const HOMEPAGE = 'https://vedika.io';
 

@@ -708,7 +708,7 @@ export class VedikaClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
-        'User-Agent': 'vedika-javascript-sdk/4.3.0',
+        'User-Agent': 'vedika-javascript-sdk/4.3.1',
       },
       // Credential-routing hardening, NODE TRANSPORT ONLY: no redirect is
       // ever followed. Stripping auth headers is not enough, because a 307 or
@@ -1171,7 +1171,7 @@ export class VedikaClient {
         datetime: query.datetime,
         latitude: query.latitude,
         longitude: query.longitude,
-        timezone: query.timezone || 'UTC',
+        ...(query.timezone ? { timezone: query.timezone } : {}),
         ayanamsa,
       },
       ayanamsa,

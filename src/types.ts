@@ -686,7 +686,7 @@ export interface BirthChartQuery {
   latitude: number;
   /** Birth location longitude */
   longitude: number;
-  /** Timezone (default: "UTC") */
+  /** Timezone of the birth time. Worked out from the coordinates when left out. */
   timezone?: string;
   /** Ayanamsa system (default: "lahiri") */
   ayanamsa?: string;
