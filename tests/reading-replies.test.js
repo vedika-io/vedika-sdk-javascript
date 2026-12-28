@@ -52,6 +52,15 @@ test('birth chart', async () => {
   expect(chart.chartData).toEqual(REPLIES.chart.chartData);
 });
 
+test('a birth chart sends a timezone only when the caller gives one', async () => {
+  answer('chart');
+  await client.getBirthChart(BIRTH);
+  expect(sent.birthDetails.timezone).toBe('Asia/Kolkata');
+  const { timezone, ...birth } = BIRTH;
+  await client.getBirthChart(birth);
+  expect(sent.birthDetails).toEqual({ ...birth, ayanamsa: 'lahiri' });
+});
+
 test('dashas', async () => {
   answer('dashas');
   const dashas = await client.getDashas(BIRTH);
