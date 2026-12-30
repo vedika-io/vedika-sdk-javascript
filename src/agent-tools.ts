@@ -1,6 +1,6 @@
 /**
- * Your own tools on a Pro Ultra question, and what a turn can give beside its
- * words: charts, drawings, cards and files. All of it needs `speed: 'pro-ultra'`.
+ * Your own tools on a question, and what a turn can give beside its
+ * words: charts, drawings, cards and files.
  */
 
 /** A tool your app runs. The model may call it while it answers. */
@@ -30,6 +30,16 @@ export interface AnswerToolUse {
   toolsetName?: string;
 }
 
+/** A tool of your own with the function that runs it, for `runTools`. */
+export interface RunnableTool extends AnswerTool {
+  /**
+   * Runs one call. `input` is what the model wrote: check it before you use it.
+   * Return text, content blocks or an object; an array is read as content blocks.
+   * Throw when it fails: the model is told.
+   */
+  run?: (input: Record<string, any>, call: AnswerToolUse) => unknown;
+}
+
 /** What your tool returned for one call. */
 export interface AnswerToolResult {
   /** The `id` of the call. */
@@ -40,7 +50,7 @@ export interface AnswerToolResult {
   isError?: boolean;
 }
 
-/** The calls a turn stopped on: run them and send the results back within the hour. */
+/** The calls a turn stopped on: run them and send the results back within 24 hours, 7 days with an Enterprise key. */
 export interface AnswerToolCalls {
   stopReason: 'tool_use';
   toolTurnId: string;
@@ -50,8 +60,9 @@ export interface AnswerToolCalls {
 /**
  * What your app can show beside an answer: `chart` (a drawn birth, transit or
  * dasha chart), `art` (a drawn planet or sign), `card` (the result of one
- * calculation), `file` (a sheet or a document, made only when the person asks for one),
- * `questions` (up to three next questions to tap, as `followUps`, in the answer's language).
+ * calculation) and `questions` (up to three next questions to tap, as `followUps`, in the
+ * answer's language). `file` is accepted and changes nothing: files come from code the model
+ * runs or from a skill in `container`, and arrive whatever `show` says.
  */
 export type AnswerShow = 'chart' | 'art' | 'card' | 'file' | 'questions';
 
@@ -63,12 +74,19 @@ export interface AnswerCard {
 }
 
 /**
- * The content of a file the person asked for. It is not a finished .xlsx or
- * .docx: your app builds the file and offers the download. The API stores nothing.
+ * A finished file the model wrote with code, such as a CSV, or a Word, Excel, PowerPoint or PDF
+ * file when you named that skill in `container`. Read it with `downloadFile(file.id)`. It is
+ * stored until you delete it.
  */
-export type AnswerFile =
-  | { format: 'excel'; title: string; columns: string[]; rows: Array<Array<string | number>> }
-  | { format: 'word'; title: string; /** Markdown. */ text: string };
+export interface AnswerFile {
+  format: 'file';
+  id: string;
+  /** The file's name. */
+  title: string;
+  /** Its type, such as `text/csv`. */
+  mimeType?: string;
+  sizeBytes?: number;
+}
 
 /**
  * A piece of one tool call's input as it is written. The pieces of one `id` join
@@ -106,10 +124,10 @@ export interface AnswerToolFields {
   /**
    * What your app can show beside the answer. The model makes one only when you
    * name it here and it helps the answer. Leave it out and the answer is words
-   * only. Needs `speed: 'pro-ultra'`.
+   * only.
    */
   show?: AnswerShow[];
-  /** Tools of your own. Needs `speed: 'pro-ultra'`. */
+  /** Tools of your own. */
   tools?: AnswerTool[];
   /** Which tool the model may or must call, in the model API's own shape, such as `{ type: 'auto' }`. */
   toolChoice?: Record<string, unknown>;
@@ -125,7 +143,7 @@ export interface AnswerToolExtras extends Partial<AnswerToolCalls> {
   charts?: AnswerChart[];
   /** The cards this turn chose to show, when the question set `show`. */
   cards?: AnswerCard[];
-  /** The files this turn made, when `show` held `file`. */
+  /** The finished files this turn made, whatever `show` says. */
   files?: AnswerFile[];
   /** Set when the answer was written at a limit. */
   answerLimited?: AnswerLimited;
@@ -139,4 +157,36 @@ export function answerToolFields(query: AnswerToolFields): AnswerToolFields {
     ...(query.toolTurnId && { toolTurnId: query.toolTurnId }),
     ...(query.toolResults && { toolResults: query.toolResults }),
   };
+}
+
+/** One result for each call of a turn, run in the model's order: what the tool's `run` returned, or why there is none. */
+export async function runToolCalls(tools: RunnableTool[], calls: AnswerToolUse[]): Promise<AnswerToolResult[]> {
+  const one = async (call: AnswerToolUse): Promise<AnswerToolResult> => {
+    // A toolset's call names its action: the tool is the toolset.
+    const tool = tools.find((known) => call.toolsetName
+      ? known.type?.startsWith(`${call.toolsetName}_toolset_`)
+      : known.name === call.name);
+    try {
+      if (!tool?.run) throw new Error(`Tool '${call.name}' not found`);
+      return { toolUseId: call.id, content: await tool.run(call.input, call) };
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      return { toolUseId: call.id, content: `Error: ${why}`, isError: true };
+    }
+  };
+  // As the model API asks, once an action of a toolset fails, its later actions in the turn are not run.
+  const failed = new Set<string>();
+  const results: AnswerToolResult[] = [];
+  for (const call of calls) {
+    const toolset = call.toolsetName;
+    if (toolset && failed.has(toolset)) {
+      const computer = toolset === 'computer' ? 'computer ' : '';
+      results.push({ toolUseId: call.id, content: `Not executed: an earlier ${computer}action in this turn failed.`, isError: true });
+      continue;
+    }
+    const result = await one(call);
+    if (toolset && result.isError) failed.add(toolset);
+    results.push(result);
+  }
+  return results;
 }

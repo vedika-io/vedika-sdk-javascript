@@ -50,6 +50,7 @@ describe('createVoiceCall', () => {
         tier: 'vedika-voice-turbo', language: 'hi',
         conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
         agent: 'agent-1', voice: 'kabir', model: 'turbo-3', speed: 1.1,
+        stability: 0.4, volume: 1.2, variables: { name: 'आशा' }, show: ['chart', 'card'],
       });
       expect(link).toEqual(LINK);
     } finally { await s.close(); }
@@ -61,6 +62,7 @@ describe('createVoiceCall', () => {
       tier: 'vedika-voice-turbo', language: 'hi',
       conversationId: 'conv-1', birth: BIRTH, ttlSeconds: 600,
       agent: 'agent-1', voice: 'kabir', model: 'turbo-3', speed: 1.1,
+      stability: 0.4, volume: 1.2, variables: { name: 'आशा' }, show: ['chart', 'card'],
     });
   });
 

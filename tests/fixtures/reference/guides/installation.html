@@ -49,7 +49,7 @@
         .code-header span { color: #a0aec0; font-size: 0.875rem; }
     </style>
 <meta name="ai-training-opt-out" content="false">
-<meta name="ai-summary" content="JavaScript SDK Installation: Install the official Vedika JavaScript SDK via npm. Get started with astrology API integration in minutes. Part of Vedika API (vedika.io) — 1,144 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
+<meta name="ai-summary" content="JavaScript SDK Installation: Install the official Vedika JavaScript SDK via npm. Get started with astrology API integration in minutes. Part of Vedika API (vedika.io) — 1,155 astrology operations with AI chatbot, from $12/month. Vedika is the astrology API with a built-in LLM and a native first-party MCP server — one endpoint answers any question in natural language, and AI agents can use Vedika natively via MCP.">
 <link rel="alternate" hreflang="x-default" href="https://vedika.io/docs/sdk/installation">
 <link rel="alternate" hreflang="en" href="https://vedika.io/docs/sdk/installation">
 
@@ -335,7 +335,7 @@ const chart = await response.json();</code></pre>
 # Export the existing variable without assigning or revealing its value.
 export VEDIKA_API_KEY
 VEDIKA_BASE_URL=https://api.vedika.io
-VEDIKA_TIMEOUT=60000
+VEDIKA_TIMEOUT=120000
 VEDIKA_MAX_RETRIES=3</code></pre>
 
                         <pre><code class="language-javascript">import { VedikaClient } from '@vedika-io/sdk';
@@ -346,7 +346,7 @@ if (!apiKey) throw new Error('Set VEDIKA_API_KEY on the server');
 const vedika = new VedikaClient({
   apiKey,
   baseUrl: process.env.VEDIKA_BASE_URL,
-  timeout: Number(process.env.VEDIKA_TIMEOUT ?? 60000),
+  timeout: Number(process.env.VEDIKA_TIMEOUT ?? 120000),
   maxRetries: Number(process.env.VEDIKA_MAX_RETRIES ?? 3)
 });</code></pre>
                     </section>
@@ -445,13 +445,16 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
       <ul>
         <li><a href="/astrology-api">Astrology API</a></li>
         <li><a href="/horoscope-api">Horoscope API</a></li>
+        <li><a href="/transit-api">Transit API</a></li>
         <li><a href="/kundali-api">Kundali API</a></li>
         <li><a href="/panchang-api">Panchang API</a></li>
+        <li><a href="/hindu-calendar">Hindu Calendar API</a></li>
         <li><a href="/numerology-api">Numerology API</a></li>
         <li><a href="/dasha-api">Dasha API</a></li>
         <li><a href="/muhurta-api">Muhurta API</a></li>
         <li><a href="/synastry-api">Synastry API</a></li>
         <li><a href="/tarot-api">Tarot API</a></li>
+        <li><a href="/palmistry-api">Palm Reading API</a></li>
         <li><a href="/vastu-api">Vastu API</a></li>
         <li><a href="/kp-astrology-api">KP Astrology API</a></li>
         <li><a href="/jaimini-api">Jaimini API</a></li>
@@ -463,6 +466,8 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
         <li><a href="/crystals-api">Crystals API</a></li>
         <li><a href="/chinese-astrology-api">Chinese Astrology API</a></li>
         <li><a href="/health-astrology-api">Health Astrology API</a></li>
+        <li><a href="/career-finance-api">Career and Finance API</a></li>
+        <li><a href="/lifestyle-api">Lifestyle API</a></li>
       </ul>
     </details>
     <details class="vkf__col vkf__col--developers" open>
@@ -471,6 +476,10 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
         <li><a href="/quickstart">Quickstart</a></li>
         <li><a href="/docs" data-i18n="footer.documentation">Documentation</a></li>
         <li><a href="/docs-quick">Quick Docs</a></li>
+        <li><a href="/developers">Developer Docs</a></li>
+        <li><a href="/developers/models/catalog">AI Models</a></li>
+        <li><a href="/developers/ai-agent">AI Agent</a></li>
+        <li><a href="/developers/ai-astrologer">AI Astrologer</a></li>
         <li><a href="/api-explorer">API Explorer</a></li>
         <li><a href="/api-reference" data-i18n="footer.api_reference">API Reference</a></li>
         <li><a href="/sdks">SDKs</a></li>
@@ -488,6 +497,9 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
       <ul>
         <li><a href="/reports">Reports</a></li>
         <li><a href="/pdf-reports">PDF Reports</a></li>
+        <li><a href="/reports-api">Reports API</a></li>
+        <li><a href="/widgets-api">Widgets</a></li>
+        <li><a href="/plugins">Plugins</a></li>
         <li><a href="/voice">Voice API</a></li>
         <li><a href="/multilingual-api-support">Multilingual Support</a></li>
         <li><a href="/daily-content-api">Daily Content API</a></li>
@@ -534,6 +546,7 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
         <li><a href="/case-studies">Case Studies</a></li>
         <li><a href="/roadmap">Roadmap</a></li>
         <li><a href="/changelog" data-i18n="footer.changelog">Changelog</a></li>
+        <li><a href="/glossary">Glossary</a></li>
         <li><a href="/status" data-i18n="footer.status">Status</a></li>
         <li><a href="/blog" data-i18n="footer.blog">Blog</a></li>
         <li><a href="/benchmarks">Ephemeris benchmarks</a></li>
@@ -557,6 +570,7 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
         <li><a href="/enterprise/flow">Enterprise flow</a></li>
         <li><a href="mailto:enterprise@vedika.io">Enterprise sales</a></li>
         <li><a href="/partners">Partners</a></li>
+        <li><a href="/startups">Startup Program</a></li>
         <li><a href="/security">Security</a></li>
         <li><a href="/trust">Trust Centre</a></li>
         <li><a href="/sla">SLA</a></li>
@@ -590,7 +604,7 @@ if(m&&(m[4]===undefined||+m[4]>0.5)){if(0.2126*+m[1]+0.7152*+m[2]+0.0722*+m[3]<9
     </div>
   </div>
   <div class="vkf__base">
-    <span>&copy; 2026 Vedika Intelligence. All rights reserved. | Computed context | Published pricing | Built for astrology products | Program marks belong to their owners</span>
+    <span>&copy; 2026 Vedika, by XALEN. All rights reserved. | Computed context | Published pricing | Built for astrology products | Program marks belong to their owners</span>
   </div>
   <div class="vkf__base vkf__legal">
     <span>Operated by XALEN Technology Private Limited &middot; Pune, Maharashtra, India &middot; <a href="mailto:support@vedika.io">support@vedika.io</a></span>

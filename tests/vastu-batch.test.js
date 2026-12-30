@@ -18,6 +18,19 @@ test.each([undefined, '', '   '])('batch rejects missing or blank caller identit
   expect(post).not.toHaveBeenCalled();
 });
 
+test('plan to report needs a kept key, and sends the plan and the report options as given', async () => {
+  const client = new VedikaClient({ apiKey: 'vk_live_x' });
+  const post = jest.spyOn(client.client, 'post').mockResolvedValue({ data: { success: true } });
+  const order = { format: 'pdf', plan: { fileBase64: 'JVBERi0=', page: 1 }, report: { reportType: 'vastu-home-flat-standard', lang: 'hi' } };
+  for (const idempotencyKey of [undefined, '', '   ']) {
+    await expect(client.vastuPlanInstantReport(order, { idempotencyKey })).rejects.toThrow(/Idempotency-Key/);
+  }
+  expect(post).not.toHaveBeenCalled();
+  await client.vastuPlanInstantReport(order, { idempotencyKey: 'order-7' });
+  expect(post.mock.calls[0].slice(0, 2)).toEqual(['/v2/astrology/vastu/plan/instant-report', order]);
+  expect(post.mock.calls[0][2].headers['Idempotency-Key']).toBe('order-7');
+});
+
 test('typed batch sends one body and retains caller identity on retry and client recreation', async () => {
   const requests = [];
   const server = http.createServer((req, res) => {

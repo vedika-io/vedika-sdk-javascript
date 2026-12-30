@@ -35,6 +35,17 @@ export interface VoiceCallOptions {
   model?: string;
   /** 0.7 to 1.2, 1 is the usual pace; only for a model that offers it. */
   speed?: number;
+  /** 0 to 1, lower is livelier and higher is steadier; only for a model that offers it. */
+  stability?: number;
+  /** 0.5 to 2, 1 is the usual loudness; only for a model that offers it. */
+  volume?: number;
+  /** Your own text for the `{{name}}` places of the agent, by name. Needs `agent`. */
+  variables?: Record<string, string>;
+  /**
+   * What your app can draw beside an answer. The AI draws one when it helps, and the browser
+   * client hands it to `onShown`. Leave it out and the call is in words only.
+   */
+  show?: Array<'chart' | 'card'>;
 }
 
 /** A live voice call link. The token is a credential: do not log it. */
@@ -80,6 +91,10 @@ export function voiceCallBody(options: VoiceCallOptions = {}): Record<string, un
     voice: options.voice,
     model: options.model,
     speed: options.speed,
+    stability: options.stability,
+    volume: options.volume,
+    variables: options.variables,
+    show: options.show,
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }

@@ -22,7 +22,7 @@ function installAdapter(client, respond) {
   const seen = [];
   client.client.defaults.adapter = async (config) => {
     // Snapshot: the retry path mutates and re-sends the same config object.
-    seen.push({ method: config.method, url: config.url, baseURL: config.baseURL, params: config.params, headers: { ...config.headers } });
+    seen.push({ method: config.method, url: config.url, baseURL: config.baseURL, params: config.params, data: config.data, headers: { ...config.headers } });
     const out = await respond(config, seen.length);
     if (out.status && out.status >= 400) {
       const err = new Error(`HTTP ${out.status}`);
@@ -334,5 +334,61 @@ describe('request(): the escape hatch cannot leave the API origin', () => {
     expect(seen[0].baseURL).toBe('https://api.vedika.io');
     expect(seen[0].params).toEqual({ lang: 'hi' });
     expect(lower(seen[0].headers).authorization).toBe('Bearer vk_test_x');
+  });
+});
+
+describe('OpenAPI 529, nested Error/ModelError shapes, and canonical wire payloads', () => {
+  test('HTTP 529 ModelError is retried with the same key and throws ServerError with error.type code when exhausted', async () => {
+    const { client, sleeps } = newClient({ maxRetries: 1 });
+    const seen = installAdapter(client, async (_c, n) => (n === 1
+      ? { status: 529, headers: { 'retry-after': '2' }, data: { type: 'error', error: { type: 'overloaded_error', message: 'The model is busy' } } }
+      : { data: { ok: true } }));
+    await expect(client.request('POST', '/v1/messages', { body: { model: 'pro-ultra' } })).resolves.toEqual({ ok: true });
+    expect(seen).toHaveLength(2);
+    expect(lower(seen[0].headers)['idempotency-key']).toBe(lower(seen[1].headers)['idempotency-key']);
+    expect(sleeps).toEqual([2000]);
+
+    const exhausted = newClient({ maxRetries: 0 });
+    installAdapter(exhausted.client, async () => ({
+      status: 529,
+      data: { type: 'error', error: { type: 'overloaded_error', message: 'The model is busy' } },
+    }));
+    const err = await exhausted.client.request('POST', '/v1/messages', { body: {} }).catch((e) => e);
+    expect(err).toBeInstanceOf(sdk.ServerError);
+    expect(err).toMatchObject({ statusCode: 529, code: 'overloaded_error', message: 'The model is busy' });
+  });
+
+  test('nested Error and ChatCompletionError preserve code, message, and retryAfterSeconds', async () => {
+    const { client } = newClient({ maxRetries: 2 });
+    installAdapter(client, async () => ({
+      status: 400,
+      data: { success: false, error: { code: 'MISSING_DATETIME', message: 'datetime is required' } },
+    }));
+    const e400 = await client.post('/v2/astrology/birth-chart', {}).catch((e) => e);
+    expect(e400).toMatchObject({ statusCode: 400, code: 'MISSING_DATETIME', message: 'HTTP 400: datetime is required' });
+
+    const limited = newClient({ maxRetries: 3 });
+    const seen429 = installAdapter(limited.client, async () => ({
+      status: 429,
+      data: { success: false, error: { code: 'DAILY_LIMIT_EXCEEDED', message: 'Daily cap reached' }, retryAfterSeconds: 45 },
+    }));
+    const e429 = await limited.client.getPanchang().catch((e) => e);
+    expect(e429).toBeInstanceOf(sdk.DailyLimitExceededError);
+    expect(e429).toMatchObject({ code: 'DAILY_LIMIT_EXCEEDED', message: 'Daily cap reached', retryAfter: 45 });
+    expect(seen429).toHaveLength(1);
+  });
+
+  test('getNumerology and matrimony methods send OpenAPI required wire fields', async () => {
+    const { client } = newClient();
+    const seen = installAdapter(client, async () => ({ data: { success: true, data: {} } }));
+    const birth = { datetime: '1990-06-15T14:30:00+05:30', latitude: 28.6139, longitude: 77.209, timezone: '+05:30' };
+    await client.getNumerology({ name: 'Asha Rao', birthDate: '1990-06-15' });
+    await client.matrimony.unifiedMatch(birth, birth);
+    await client.matrimony.doshaCancellation(birth, birth);
+
+    const parsed = seen.map((c) => (typeof c.data === 'string' ? JSON.parse(c.data) : c.data));
+    expect(parsed[0]).toEqual({ name: 'Asha Rao', dateOfBirth: '1990-06-15' });
+    expect(parsed[1]).toEqual({ male: birth, female: birth });
+    expect(parsed[2]).toEqual({ male: birth, female: birth });
   });
 });

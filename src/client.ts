@@ -106,7 +106,7 @@ import {
 import { sseData, sseEvents } from './sse';
 import { QuestionStream, askUserReplyText, guardChunks, readResponseMeta } from './stream-events';
 import { bodyChunks, streamAdapter } from './stream-body';
-import { answerToolFields } from './agent-tools';
+import { answerToolFields, runToolCalls, RunnableTool } from './agent-tools';
 import { encodeQuestionFiles } from './question-files';
 import { encodeQuestionImages } from './question-images';
 import {
@@ -140,7 +140,7 @@ import { normalizeWesternRelationship, VASTU_OPERATIONS } from './types';
  *
  * @example
  * ```typescript
- * import { VedikaClient } from 'vedika-sdk';
+ * import { VedikaClient } from '@vedika-io/sdk';
  *
  * const client = new VedikaClient({ apiKey: 'vk_live_...' });
  *
@@ -236,10 +236,12 @@ function bodyRetryKey(data: unknown): string | undefined {
 /**
  * The transport can send this request again: it never streams or consumes a
  * one-shot body (`askQuestionStream`, `askVoice`'s arraybuffer response).
+ * A GET that reads bytes (`downloadFile`) has no body, so it can.
  */
 function isReplayableTransport(config: any): boolean {
   if (!config) return false;
-  return config.responseType !== 'stream' && config.responseType !== 'arraybuffer';
+  if (config.responseType === 'arraybuffer') return (config.method || 'get').toLowerCase() === 'get';
+  return config.responseType !== 'stream';
 }
 
 /** Free, so sending it twice costs nothing. */
@@ -267,13 +269,38 @@ const NON_RETRYABLE_429_CODES = new Set(['DAILY_LIMIT_EXCEEDED', 'PLAN_LIMIT_EXC
 /** Longest Retry-After the SDK will sleep for. A longer ask is surfaced to the caller instead. */
 const MAX_RETRY_AFTER_MS = 30_000;
 
-/** Seconds the server asked us to wait: body `retryAfter`, else the Retry-After header. */
+/** Seconds the server asked us to wait: body `retryAfter`, nested `error.retryAfter`, `retryAfterSeconds`, else `Retry-After` header. */
 function retryAfterSeconds(body: any, headers: any): number | undefined {
-  const fromBody = body && typeof body === 'object' ? Number(body.retryAfter) : NaN;
-  if (Number.isFinite(fromBody) && fromBody >= 0) return fromBody;
-  const raw = headers && (headers['retry-after'] ?? headers['Retry-After']);
-  const fromHeader = raw === undefined ? NaN : Number(raw);
-  return Number.isFinite(fromHeader) && fromHeader >= 0 ? fromHeader : undefined;
+  const inner = body && typeof body === 'object' && body.error && typeof body.error === 'object' ? body.error : undefined;
+  const rawHeader = headers && (headers['retry-after'] ?? headers['Retry-After']);
+  for (const candidate of [body?.retryAfter, inner?.retryAfter, body?.retryAfterSeconds, rawHeader]) {
+    if (candidate === undefined || candidate === null || candidate === '' || typeof candidate === 'boolean') continue;
+    const n = Number(candidate);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return undefined;
+}
+
+/** Extract the machine-readable error code from PublicError, Error, ModelError, or ChatCompletionError bodies. */
+function extractErrorCode(data: any): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  if (typeof data.code === 'string' && data.code) return data.code;
+  if (data.error && typeof data.error === 'object') {
+    if (typeof data.error.code === 'string' && data.error.code) return data.error.code;
+    if (typeof data.error.type === 'string' && data.error.type) return data.error.type;
+  }
+  return undefined;
+}
+
+/** Extract the human-readable error message from PublicError, Error, ModelError, or ChatCompletionError bodies. */
+function extractErrorMessage(data: any): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  if (typeof data.message === 'string' && data.message) return data.message;
+  if (typeof data.error === 'string' && data.error) return data.error;
+  if (data.error && typeof data.error === 'object' && typeof data.error.message === 'string' && data.error.message) {
+    return data.error.message;
+  }
+  return undefined;
 }
 
 /**
@@ -366,6 +393,16 @@ export interface QuestionRequestOptions {
   idempotencyKey?: string;
 }
 
+/** Options of `runTools`. `idempotencyKey` is the key of its first request. */
+export interface RunToolsOptions extends QuestionRequestOptions {
+  /**
+   * The most requests to make. When the last one still asks for tools, its
+   * answer comes back with `toolUses` and those calls are not run. Left out,
+   * the loop goes on until an answer asks for no tool.
+   */
+  maxIterations?: number;
+}
+
 /** The request config that carries the caller's own retry key, when one was given. */
 function idempotencyHeaders(key: string | undefined): { headers?: Record<string, string> } {
   if (key === undefined) return {};
@@ -384,10 +421,13 @@ function generationControlFields(query: QuestionGenerationControls): QuestionGen
   if (query.images?.length) fields.images = encodeQuestionImages(query.images);
   if (query.attachments?.length) fields.attachments = encodeQuestionFiles(query.attachments);
   if (query.toolChoice) fields.toolChoice = query.toolChoice;
+  if (query.container !== undefined) fields.container = query.container;
   if (query.speed) fields.speed = query.speed;
+  if (query.model) fields.model = query.model;
   if (query.version) fields.version = query.version;
   if (query.detail) fields.detail = query.detail;
   if (query.effort) fields.effort = query.effort;
+  if (query.thinking) fields.thinking = query.thinking;
   if (query.maxTokens != null) fields.maxTokens = query.maxTokens;
   if (query.stop != null) fields.stop = query.stop;
   if (query.seed != null) fields.seed = query.seed;
@@ -437,7 +477,7 @@ function vastuCallConfig(op: string, options?: VastuCallOptions): { headers: Rec
     }
     return Object.keys(attributionHeaders).length ? { headers: attributionHeaders } : undefined;
   }
-  if ((op === 'assessments/batch' || op === 'jobs' || key !== undefined) && (typeof key !== 'string' || !key.trim())) {
+  if ((op === 'assessments/batch' || op === 'jobs' || op === 'plan/instant-report' || key !== undefined) && (typeof key !== 'string' || !key.trim())) {
     throw new ValidationError('A nonblank caller-retained Idempotency-Key is required');
   }
   if (key !== undefined) attributionHeaders['Idempotency-Key'] = key;
@@ -579,6 +619,7 @@ const VASTU_OPERATION_CONTRACTS = {
   'plan/import-ifc': { method: 'POST', requestSchema: 'VastuPlanImportIfcRequest', responseSchema: 'VastuPlanImportIfcResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 415, 500, 503] },
   'plan/import-image': { method: 'POST', requestSchema: 'VastuPlanImportImageRequest', responseSchema: 'VastuPlanImportImageResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 413, 415, 422, 500, 503] },
   'plan/import-pdf': { method: 'POST', requestSchema: 'VastuPlanImportPdfRequest', responseSchema: 'VastuPlanImportPdfResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 413, 415, 422, 500, 503] },
+  'plan/instant-report': { method: 'POST', requestSchema: 'VastuPlanInstantReportRequest', responseSchema: 'VastuPlanInstantReportResponse', auth: 'apiKey', errors: [400, 401, 402, 403, 405, 413, 415, 422, 500, 502, 503] },
   'plan/upload': { method: 'POST', requestSchema: 'VastuPlanUploadRequest', responseSchema: 'VastuPlanUploadResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 415, 500] },
   'plan/report': { method: 'POST', requestSchema: 'VastuPlanReportRequest', responseSchema: 'VastuPlanReportResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 415, 500] },
   'plan/generate': { method: 'POST', requestSchema: 'VastuPlanGenerateRequest', responseSchema: 'VastuPlanGenerateResponse', auth: 'apiKey', errors: [400, 401, 402, 405, 415, 500] },
@@ -708,7 +749,7 @@ export class VedikaClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
-        'User-Agent': 'vedika-javascript-sdk/4.3.1',
+        'User-Agent': 'vedika-javascript-sdk/4.4.0',
       },
       // Credential-routing hardening, NODE TRANSPORT ONLY: no redirect is
       // ever followed. Stripping auth headers is not enough, because a 307 or
@@ -856,7 +897,7 @@ export class VedikaClient {
       return isRetryableRequest(config) ? backoff : undefined;
     }
     if (response.status === 429) {
-      const code = typeof body?.code === 'string' ? body.code : undefined;
+      const code = extractErrorCode(body);
       if (code && NON_RETRYABLE_429_CODES.has(code)) return undefined;
       // A limiter refusal happens before any charge, so an unkeyed POST may be
       // resent only when the server names the per-minute limiter explicitly.
@@ -865,8 +906,15 @@ export class VedikaClient {
       if (wait === undefined) return backoff;
       return wait * 1000 > MAX_RETRY_AFTER_MS ? undefined : Math.max(wait * 1000, 0);
     }
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      return isRetryableRequest(config) ? backoff : undefined;
+    if (response.status === 502 || response.status === 503 || response.status === 504 || response.status === 529) {
+      if (!isRetryableRequest(config)) return undefined;
+      if (response.status === 529) {
+        const wait = retryAfterSeconds(body, response.headers);
+        if (wait !== undefined) {
+          return wait * 1000 > MAX_RETRY_AFTER_MS ? undefined : Math.max(wait * 1000, 0);
+        }
+      }
+      return backoff;
     }
     return undefined;
   }
@@ -883,9 +931,9 @@ export class VedikaClient {
     if (error.response) {
       const status = error.response.status;
       const data: Record<string, any> | undefined = parsedBody;
-      const code = typeof data?.code === 'string' ? data.code : undefined;
+      const code = extractErrorCode(data);
       const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
-      const message = text(data?.message) || text(data?.error) || error.message;
+      const message = extractErrorMessage(data) || error.message;
       const details = { ...(code !== undefined && { code }), ...(data !== undefined && { body: data }) };
 
       if (status >= 300 && status < 400) {
@@ -946,6 +994,7 @@ export class VedikaClient {
         case 502:
         case 503:
         case 504:
+        case 529:
           throw new ServerError(message, status, details);
         default:
           throw new VedikaAPIError(`HTTP ${status}: ${message}`, status, details);
@@ -983,20 +1032,18 @@ export class VedikaClient {
    * console.log(response.answer);
    * console.log(`Confidence: ${response.confidence}`);
    *
-   * // Pro Ultra tier with a short answer capped at 600 output tokens
+   * // A short answer capped at 600 output tokens
    * const brief = await client.askQuestion({
    *   question: 'What are my career prospects this year?',
    *   birthDetails,
-   *   speed: 'pro-ultra',
    *   detail: 'brief',
-   *   maxTokens: 600
+   *   maxTokens: 4096
    * });
    *
    * // Let the answer search the web, and show the pages it used
    * const timings = await client.askQuestion({
    *   question: 'What time does the Kashi Vishwanath temple open today?',
    *   birthDetails,
-   *   speed: 'pro-ultra',
    *   webSearch: true
    * });
    * for (const page of timings.webSearch?.sources ?? []) console.log(page.title, page.url);
@@ -1012,7 +1059,42 @@ export class VedikaClient {
   }
 
   /**
-   * Ask a question about a Vastu report you already hold.
+   * Ask a question and run your own tools for it: each call of the model goes to
+   * the tool's `run`, and the results go back with the same question, until an
+   * answer asks for no tool. A request that stops on your tools costs its tokens
+   * and no platform fee; the request that brings the answer carries the fee.
+   *
+   * There is no limit on the number of requests unless you set `maxIterations`.
+   * With `toolChoice` of type `any` or `tool` you must set it: every round is
+   * made to call a tool again, so the loop does not end and each round is paid.
+   *
+   * @example
+   * ```typescript
+   * const answer = await client.runTools({
+   *   question: 'Which of my saved dates suits a house move?',
+   *   birthDetails,
+   *   tools: [{ name: 'saved_dates', inputSchema: { type: 'object' }, run: async () => ({ dates: await readSavedDates() }) }],
+   * });
+   * ```
+   */
+  async runTools(
+    query: (QuestionQuery | EnhancedQuestionQuery) & { tools: RunnableTool[] },
+    options: RunToolsOptions = {},
+  ): Promise<QuestionResponse> {
+    const { maxIterations = Infinity, ...first } = options;
+    let answer = await this.askQuestion(query, first);
+    for (let made = 1; answer.toolUses?.length && made < maxIterations; made++) {
+      const toolTurnId = answer.toolTurnId as string;
+      const toolResults = await runToolCalls(query.tools, answer.toolUses);
+      // The caller's key names the first request only: this one gets a key of its own.
+      answer = await this.askQuestion({ ...query, toolTurnId, toolResults });
+    }
+    return answer;
+  }
+
+  /**
+   * Ask a question about a Vastu report you already hold, or about a home: its `plan`, or the
+   * `propertyId` of a home you saved.
    *
    * @example
    * ```typescript
@@ -1025,22 +1107,25 @@ export class VedikaClient {
    * ```
    */
   async askVastuReport(query: VastuReportQuestion): Promise<QuestionResponse & { conversationId?: string }> {
-    if (query.report !== undefined && query.reportRef !== undefined) {
-      throw new ValidationError('askVastuReport takes exactly one of report or reportRef, not both');
+    const about = [query.report, query.reportRef, query.plan, query.propertyId].filter((given) => given !== undefined);
+    if (about.length > 1) {
+      throw new ValidationError('askVastuReport takes exactly one of report, reportRef, plan or propertyId');
     }
     if (query.reportRef !== undefined &&
         (query.reportRef === null || typeof query.reportRef !== 'object' || query.reportRef.type !== 'upload' ||
          typeof query.reportRef.id !== 'string' || !/^vup_[0-9a-f]{32}$/.test(query.reportRef.id))) {
       throw new ValidationError('reportRef must be { type: "upload", id: "vup_..." } from uploadVastuReport');
     }
-    if (query.report === undefined && query.reportRef === undefined && !query.conversationId) {
-      throw new ValidationError('askVastuReport needs a report, a reportRef or a conversationId that already holds one');
+    if (about.length === 0 && !query.conversationId) {
+      throw new ValidationError('askVastuReport needs a report, a reportRef, a plan, a propertyId or a conversationId that already holds one');
     }
     const response = await this.client.post<QuestionResponse & { conversationId?: string }>('/api/v1/astrology/query', {
       question: query.question,
       ...((query.language || this.defaultLanguage) && { language: query.language || this.defaultLanguage }),
       ...(query.report !== undefined && { vastuContext: { report: query.report } }),
       ...(query.reportRef !== undefined && { vastuContext: { reportRef: { type: query.reportRef.type, id: query.reportRef.id } } }),
+      ...(query.plan !== undefined && { vastuContext: { plan: query.plan } }),
+      ...(query.propertyId !== undefined && { vastuContext: { propertyId: query.propertyId } }),
       ...(query.conversationId && { conversationId: query.conversationId }),
       ...generationControlFields(query),
     });
@@ -1324,7 +1409,7 @@ export class VedikaClient {
   async getNumerology(query: NumerologyQuery): Promise<NumerologyResponse> {
     const response = await this.client.post<NumerologyResponse>('/v2/astrology/numerology/complete', {
       name: query.name,
-      birthDate: query.birthDate,
+      dateOfBirth: query.birthDate,
     });
 
     return replies.numerology(response.data);
@@ -1622,10 +1707,10 @@ export class VedikaClient {
    * the 9-zone reference, `entrance/pada`, and
    * `ar/scan-quality` into one buyer-facing verdict with a badge.
    *
-   * Body must include `inputSource` ("seller-typed" | "plan-derived" |
-   * "ar-measured") — it decides the badge and confidence ceiling and is never
-   * inferred. Only `plan-derived` and `ar-measured` listings can ever carry
-   * an assessed badge; `seller-typed` input is scored but never badge-eligible.
+   * Body must include `inputSource` ("seller-supplied" | "plan-derived" |
+   * "measured") — it decides the badge and confidence ceiling and is never
+   * inferred. Only `plan-derived` and `measured` listings can ever carry
+   * an assessed badge; `seller-supplied` input is scored but never badge-eligible.
    *
    * Returns `score`, `confidence`, `badgeEligibility` (`{ inputSource, badge,
    * eligible, variant }`), `findings`, `grade`, and `confidenceBasis`. Check
@@ -1829,6 +1914,14 @@ export class VedikaClient {
   }
   async vastuPlanImportPdf(params: VastuOperationContracts['plan/import-pdf']['request'], options?: VastuCallOptions): Promise<VastuOperationContracts['plan/import-pdf']['response']> {
     return this.vastuOperation('plan/import-pdf', params, options);
+  }
+  /**
+   * A plan file in, the finished Vastu report out. The reading and the report are each charged at their own price.
+   * Keep `idempotencyKey` with the request: sent again with the same key, it returns the same result without a second
+   * charge. Give the client a `timeout` of at least 120000 ms.
+   */
+  async vastuPlanInstantReport(params: VastuOperationContracts['plan/instant-report']['request'], options: VastuCallOptions & { idempotencyKey: string }): Promise<VastuOperationContracts['plan/instant-report']['response']> {
+    return this.vastuOperation('plan/instant-report', params, options);
   }
 
   async vastuCaptureMerge(params: VastuOperationContracts['ar/capture-merge']['request'], options?: VastuCallOptions): Promise<VastuOperationContracts['ar/capture-merge']['response']> {
@@ -2163,7 +2256,7 @@ export class VedikaClient {
     /** Get a single card of the day */
     cardOfTheDay: async (): Promise<TarotCard> => {
       const response = await this.client.get<TarotCard>('/v2/tarot/card-of-the-day');
-      return response.data;
+      return replies.tarotCardOfTheDay(response.data);
     },
 
     /** Draw a tarot spread (spread id is a path segment: love, career, celtic-cross, …) */
@@ -2172,8 +2265,7 @@ export class VedikaClient {
         `/v2/tarot/draw/${pathSegment('spread', spread)}`,
         { ...(question && { question }) },
       );
-      const _body = response.data as any;
-        return (_body && _body.data !== undefined ? _body.data : _body);
+      return replies.tarotDraw(response.data);
     },
 
     /** List available tarot spreads */
@@ -2259,20 +2351,20 @@ export class VedikaClient {
 
   /** Matrimony / advanced matching domain */
   public matrimony = {
-    /** Unified match analysis (Vedic + KP combined) */
-    unifiedMatch: async (person1: V2Query, person2: V2Query): Promise<MatchResult> => {
+    /** Unified match analysis (Vedic + KP combined). The groom (`male`) comes first. */
+    unifiedMatch: async (male: V2Query, female: V2Query): Promise<MatchResult> => {
       const response = await this.client.post<MatchResult>('/v2/matrimony/unified-match', {
-        person1,
-        person2,
+        male,
+        female,
       });
       return replies.unifiedMatch(response.data);
     },
 
-    /** Check dosha cancellation between two charts */
-    doshaCancellation: async (person1: V2Query, person2: V2Query): Promise<DoshaResult> => {
+    /** Check dosha cancellation between two charts. The groom (`male`) comes first. */
+    doshaCancellation: async (male: V2Query, female: V2Query): Promise<DoshaResult> => {
       const response = await this.client.post<DoshaResult>('/v2/matrimony/dosha-cancellation', {
-        person1,
-        person2,
+        male,
+        female,
       });
       return replies.doshaCancellation(response.data);
     },
@@ -2489,6 +2581,14 @@ export class VedikaClient {
     return this.request<T>('POST', path, { ...options, body });
   }
 
+  /** The bytes of a file an answer made, by its `id` in `files`. */
+  async downloadFile(fileId: string): Promise<Uint8Array> {
+    const { data } = await this.client.get<ArrayBuffer>(`/v1/files/${pathSegment('fileId', fileId)}/content`, {
+      responseType: 'arraybuffer',
+    });
+    return new Uint8Array(data);
+  }
+
   /** Read one conversation back with its messages. */
   async getConversation(conversationId: string): Promise<Record<string, any>> {
     return this.request('GET', `/api/v1/conversations/${pathSegment('conversationId', conversationId)}`);
@@ -2560,12 +2660,11 @@ export class VedikaClient {
   /**
    * Count the tokens of a question, with its instructions, photos and saved
    * conversation, without asking it. Free. The birth chart joins only when the
-   * answer is written, so the bill shows more. `standard` and `pro-ultra` can be
-   * counted; the other speeds return 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
+   * answer is written, so the bill shows more.
    *
    * @example
    * ```typescript
-   * const { inputTokens } = await client.countTokens({ question, speed: 'pro-ultra' });
+   * const { inputTokens } = await client.countTokens({ question });
    * ```
    */
   async countTokens(query: CountTokensQuery): Promise<TokenCount> {

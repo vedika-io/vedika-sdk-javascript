@@ -1,7 +1,7 @@
 /**
  * Files sent with a question (`attachments` on the query), for example an old
- * reading as a PDF. Needs `speed: 'pro-ultra'`. There is no limit on the number
- * of files or pages beyond the 25 MB request body. Send a larger PDF by link, as
+ * reading as a PDF. A PDF may have at most 600 pages and no password, everything sent
+ * must fit in 1,000,000 tokens, and we add no limit beyond the 25 MB request body. Send a larger PDF by link, as
  * a block with `source: { type: 'url', url }`.
  */
 import { InvalidInputError } from './exceptions';
