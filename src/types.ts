@@ -92,6 +92,8 @@ export interface AnswerWebSearch {
   usageUncertain: boolean;
   /** The pages the answer cites: show them with the answer. */
   sources: Array<{ url: string; title: string }>;
+  /** Every page the searches returned. `pageAge` says when it was last updated, when the search knows. */
+  results?: Array<{ url: string; title: string; pageAge?: string }>;
 }
 
 /** Prices in US dollars for a million tokens. A price the API does not give is absent. */
@@ -146,18 +148,23 @@ export interface TokenCount {
 /**
  * Ask about a Vastu report you already hold. Pass the body returned by
  * plan/analyze, plan/report, plan/generate, audit or score endpoints (up to
- * 64 KB; drop `svg`). Birth details are not needed.
+ * 64 KB; drop `svg`). Or pass the home itself: its `plan`, or the `propertyId`
+ * of a home you saved. Birth details are not needed.
  */
-export interface VastuReportQuestion extends Omit<QuestionGenerationControls, 'effort'> {
+export interface VastuReportQuestion extends Omit<QuestionGenerationControls, 'effort' | 'thinking'> {
   question: string;
   /** The Vastu response to discuss. Omit on a follow-up that passes `conversationId`. */
   report?: Record<string, unknown>;
   /**
    * An uploaded report PDF, from `uploadVastuReport` (POST /api/v1/vastu/chat/uploads).
-   * Send exactly one of `report` or `reportRef`; a follow-up may send neither.
+   * Send exactly one of `report`, `reportRef`, `plan` or `propertyId`; a follow-up may send none.
    */
   reportRef?: { type: 'upload'; id: string };
-  /** Continue a conversation; its saved report is reused when `report` is omitted. */
+  /** The home itself, as the `plan` a Vastu call returned. It is checked before the answer. */
+  plan?: Record<string, unknown>;
+  /** A home you saved with `properties/create`, with its plan in `data.plan`. */
+  propertyId?: string;
+  /** Continue a conversation; its saved report is reused when nothing of the above is sent. */
   conversationId?: string;
   language?: string;
 }
@@ -260,8 +267,6 @@ export interface VoiceQuery {
   audio: Blob | Buffer | ArrayBuffer;
   /**
    * Voice tier identifier from the current API catalog.
-   * Earlier tier ids (vedika-voice-lite, -standard, -premium and their older SKUs) are deprecated and still accepted; responses carry a Deprecation header.
-   * New integrations should use vedika-voice-turbo or vedika-voice-expressive.
    * New integrations should send the tier header; calls without it get the legacy price for now.
    */
   tier?: VoiceTier;
@@ -511,7 +516,10 @@ export interface QuestionQuery {
   language?: string;
 }
 
-/** Delivery tier of an AI question. See {@link QuestionGenerationControls.speed}. */
+/**
+ * The levels `speed` used to choose between. They are retired: `'standard'`, `'fast'` and `'eco'` are still
+ * accepted and answered by Vedika Pro Ultra. Choose with {@link QuestionGenerationControls.model} instead.
+ */
 export type QuestionSpeed = 'standard' | 'fast' | 'eco' | 'pro-ultra';
 
 /**
@@ -519,22 +527,18 @@ export type QuestionSpeed = 'standard' | 'fast' | 'eco' | 'pro-ultra';
  * - `'complete'`: the answer finished.
  * - `'length'`: it reached the output limit (`maxTokens`) and may be cut off.
  * - `'budgetExceeded'`: it was found to end mid-sentence.
- * - `'stopSequence'`: it stopped at one of your `stop` sequences. Vedika
- *   Pro Ultra reports this; the other speeds read `'complete'` for a
- *   stop-sequence ending.
+ * - `'stopSequence'`: it stopped at one of your `stop` sequences.
  * - `'filtered'`: the answer was filtered.
+ * - `'cancelled'`: you stopped its run; the answer is the part already written.
  * - `'unknown'`: no completion signal came back; do not treat the answer as complete.
  */
-export type QuestionFinishReason = 'complete' | 'length' | 'budgetExceeded' | 'stopSequence' | 'filtered' | 'unknown';
+export type QuestionFinishReason = 'complete' | 'length' | 'budgetExceeded' | 'stopSequence' | 'filtered' | 'cancelled' | 'unknown';
 
 /**
  * Why an answer is reduced, from `metadata.degradedReason`:
- * - `'budget_truncated'`: the answer reached its output limit, or the limit
- *   was used up before any text was written (a chart-only answer is returned
- *   then). It is **not charged**. Not set on every route: see
- *   {@link QuestionResponseMetadata}.
- * - `'upstream_unavailable'` and `'upstream_timeout'`: the answer was built
- *   from your computed chart alone.
+ * - `'budget_truncated'`: the answer reached its output limit. It is **not
+ *   charged**. Not set on every route: see {@link QuestionResponseMetadata}.
+ * - The others are no longer sent. Kept so that older code still compiles.
  */
 export type QuestionDegradedReason = 'budget_truncated' | 'upstream_unavailable' | 'upstream_timeout'
   | 'conversation_memory_unavailable';
@@ -548,9 +552,9 @@ export type QuestionDegradedReason = 'budget_truncated' | 'upstream_unavailable'
  * (or `'budgetExceeded'`) and `truncated: true`. On a normal response it also
  * carries `degraded: true` and `degradedReason: 'budget_truncated'`, and is
  * not charged. It may be cut off, so check `truncated` before showing it as
- * final, and retry with a higher `maxTokens` or `detail: 'brief'`. On Pro
- * Ultra a question that used its whole output budget before writing any text
- * and had no birth chart to answer from is a 400 `OUTPUT_BUDGET_EXHAUSTED`
+ * final, and retry with a higher `maxTokens` or `detail: 'brief'`. A question
+ * that used its whole output budget before writing any text
+ * is a 400 `OUTPUT_BUDGET_EXHAUSTED`
  * instead.
  *
  * A stream reports the cut-off the same way, on the `metadata` of its `completed`
@@ -569,7 +573,7 @@ export interface UserCrisisSafety {
 export interface QuestionResponseMetadata {
   /** Actual current/prior user crisis context; optional for old servers. */
   safety?: UserCrisisSafety;
-  /** The tier you asked for, echoed back. */
+  /** The `speed` value of the model that answered. The same for both models. */
   speed?: QuestionSpeed;
   /** The language the answer was written in. */
   language?: string;
@@ -596,82 +600,87 @@ export interface SavedMemory {
 }
 
 /**
- * Delivery tier and generation controls for an AI question. Each field is
- * sent only when you set it. The API checks every control against the tier
- * before anything is billed and refuses an unsupported combination with a
- * coded 400 (for example `CONTROL_UNSUPPORTED_FOR_TIER`), so the SDK passes
- * the values through and does not second-guess them. See `QuestionErrorCode`
+ * The model and the generation controls for an AI question. Each field is
+ * sent only when you set it. The API checks every control before anything is
+ * billed and refuses an unsupported combination with a coded 400 (for example
+ * `INVALID_THINKING`), so the SDK passes the values through and does not
+ * second-guess them. See `QuestionErrorCode`
  * for the codes.
  */
 export interface QuestionGenerationControls extends AnswerToolFields {
   /**
+   * The skills for this question, sent as you write them, such as
+   * `{ skills: [{ skill_id: 'pdf' }] }`.
+   * A file the answer made is in `files`; pass its `id` to `downloadFile`.
+   */
+  container?: string | Record<string, unknown>;
+  /**
    * Up to 600 photos, 10 MB each as base64, to read with the question, such as a photo of a kundli
-   * chart. Needs `speed: 'pro-ultra'`. Refusals carry an
-   * {@link ImageInputErrorCode} and are not charged.
+   * chart. Refusals carry an {@link ImageInputErrorCode} and are not charged.
    */
   images?: QuestionImage[];
   /**
    * Files to read with the question, such as an old reading as a PDF.
-   * Each is `{ data, mediaType, title }`. Needs `speed: 'pro-ultra'`. Refusals
+   * Each is `{ data, mediaType, title }`. Refusals
    * carry an {@link AttachmentInputErrorCode} and are not charged.
    */
   attachments?: Array<QuestionFile | QuestionFileBlock>;
   /**
-   * Delivery tier. `standard` (default), `fast`, `eco` or `pro-ultra`.
-   * `fast` trades some depth for latency; `pro-ultra` selects the Pro Ultra tier.
-   * A tier that cannot serve right now fails closed before any wallet debit, so
-   * the request is never charged and never answered by another tier: `eco`
-   * with a 503 `ECO_UNAVAILABLE`, `pro-ultra` with a 503 `PRO_ULTRA_UNAVAILABLE`
-   * (`ProUltraUnavailableError`).
+   * @deprecated Leave it out and choose with `model`. It chose between levels that
+   * are retired: `standard`, `fast` and `eco` are still accepted and answered by
+   * Vedika Pro Ultra, at its price, and `pro-ultra` names it.
    */
   speed?: QuestionSpeed;
   /**
-   * Standard accepts the legacy version labels `'2.5'` and `'2'`. Both use
-   * the same unified engine as an unversioned Standard request. An explicit
-   * `'2.5'` returns 503 `VERSION_UNAVAILABLE` if that engine is unavailable.
-   * Use `speed: 'standard'` or omit `speed`. Any other speed or version
+   * @deprecated Leave it out. `'2'` and `'2.5'` are retired and answered by Vedika
+   * Pro Ultra. Sent together with `speed: 'pro-ultra'`, or with another value, it
    * returns 400 `VALIDATION_ERROR` before billing.
    */
   version?: '2' | '2.5';
   /**
    * Answer length: `'brief'`, `'standard'` or `'detailed'`. It shapes the
-   * answer; `'standard'` is the same as leaving it out. `'detailed'` with a
-   * `maxTokens` below 384 is a 400 `DETAIL_BUDGET_CONFLICT` (not on `eco`).
+   * answer; `'standard'` is the same as leaving it out.
    */
   detail?: 'brief' | 'standard' | 'detailed';
   /**
-   * Reasoning depth for questions: `'low'`, `'medium'`, `'high'` or `'max'`.
-   * Pro Ultra and Standard on the unified engine accept it, including
-   * Standard with `version: '2.5'`. It overrides the tier's reasoning rule
-   * while `detail` still sets answer length. Omit it to keep the tier rule.
-   * `fast` and `eco` return 400 `CONTROL_UNSUPPORTED_FOR_TIER` for a valid
-   * setting. Unknown values return 400 `INVALID_EFFORT` before billing.
-   * Higher effort can increase latency and token usage at the tier's rates.
+   * How deeply it thinks: `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`.
+   * Left out, it is `'medium'`, whatever `detail` is;
+   * `detail` sets the answer length. Unknown values return 400
+   * `INVALID_EFFORT` before billing. Higher effort can take longer and use more
+   * tokens, at the model's rates.
    */
-  effort?: 'low' | 'medium' | 'high' | 'max';
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   /**
-   * Output-token limit for this answer, as an integer. It runs from 1 to 4000
-   * (1 to 8192 on `eco`, 1 to 128,000 on `pro-ultra`); a whole number outside the range is clamped to it,
-   * not refused. Without `maxTokens` and `detail` the limit is 2500 (2000 on
-   * `fast`, 8192 on `eco` and `pro-ultra`); with `detail: 'brief'` or `'detailed'` it
-   * follows the length that detail asks for (on `eco` and `pro-ultra` it is never below 8192). The limit
-   * includes reasoning on every tier except `pro-ultra`, where it covers the
-   * written answer; thinking is extra and billed as output, and the two
-   * together never pass 128,000. An answer that reaches the limit is returned with
+   * Which model of the AI Agent answers. Left out, it
+   * is `'pro-ultra'`. `'pro-ultra-max'` is the stronger model and costs more.
+   * Another value returns 400 `INVALID_MODEL` before billing.
+   */
+  model?: 'pro-ultra' | 'pro-ultra-max';
+  /**
+   * `{ type: 'disabled' }` answers without thinking
+   * first. `{ type: 'adaptive' }` is the same as leaving it out. Thinking can be
+   * off at `effort` `'high'` or lower; off with `'xhigh'` or `'max'`, or on
+   * `'pro-ultra-max'`, returns 400 `INVALID_THINKING` before billing.
+   */
+  thinking?: { type: 'adaptive' | 'disabled' };
+  /**
+   * The most tokens the model may write, its thinking included: an integer from 1 to
+   * 128,000. A whole number outside the range is clamped to it, not refused. Left out,
+   * the written answer has 8,192 and thinking has room of its own. Thinking is billed as
+   * output. An answer that reaches the limit is returned with
    * `metadata.finishReason: 'length'` and `metadata.truncated: true`. A
    * buffered answer cut off this way is not charged; see
    * {@link QuestionResponseMetadata} for a stream.
    */
   maxTokens?: number;
   /**
-   * Stop sequence: one string, or 1 to 4 strings of 1 to 64 characters each.
-   * All tiers accept it, including Standard with either version label.
+   * Stop sequence: one string, or a list of as many as you need. None may be
+   * empty, and together they may have 8,192 bytes.
    */
   stop?: string | string[];
   /**
-   * Integer sampling hint for `fast` and `eco`. Identical output is not
-   * guaranteed. Standard accepts and ignores it with or without a version.
-   * `pro-ultra` returns 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
+   * @deprecated Leave it out: it has no effect. Sent together with
+   * `speed: 'pro-ultra'` it returns 400 `CONTROL_UNSUPPORTED_FOR_TIER`.
    */
   seed?: number;
 }
@@ -696,9 +705,9 @@ export interface BirthChartQuery {
  * Compatibility query parameters
  */
 export interface CompatibilityQuery {
-  /** First person's birth details */
+  /** The groom's birth details: person1 is scored as the man */
   person1: BirthDetails;
-  /** Second person's birth details */
+  /** The bride's birth details: person2 is scored as the woman */
   person2: BirthDetails;
 }
 
@@ -903,6 +912,7 @@ export const VASTU_OPERATIONS = [
   "plan/import-ifc",
   "plan/import-image",
   "plan/import-pdf",
+  "plan/instant-report",
   "plan/upload",
   "plot/extensions-cuts",
   "plot/orientation",
@@ -970,7 +980,9 @@ export interface VastuArHeatmapRasterRequestRoomsItem {
   zone: string;
 }
 export interface VastuArHeatmapRasterRequest extends VastuUsageAttribution {
-  rooms: Array<VastuArHeatmapRasterRequestRoomsItem>;
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
+  rooms?: Array<VastuArHeatmapRasterRequestRoomsItem>;
   plotPolygon?: Array<Array<number>>;
   bearingDeg?: number;
 }
@@ -1252,6 +1264,8 @@ export interface VastuCallOptions extends VastuUsageAttribution {
 }
 
 export interface VastuAssessmentsRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   rulesVersion?: string;
   receipt?: boolean;
   headingErrorDeg?: number;
@@ -1278,13 +1292,23 @@ export interface VastuAssessmentsBatchRequest extends VastuUsageAttribution {
 
 /** Lifecycle of an async Vastu job. */
 export type VastuJobStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+/** One flat of a building: its plan by the name under `plans`, how it stands, and the other fields of the operation. */
+export interface VastuJobsFlat {
+  plan: string | VastuHomePlan;
+  /** Mirrored first (left and right of the drawing changed over), then turned clockwise by 0 up to 360 degrees. */
+  placed?: { mirrored?: boolean; turnedDeg?: number };
+  inputSource?: string;
+  [field: string]: unknown;
+}
 /**
  * Queue 1 to 1,000 assessment inputs (POST /v2/vastu/jobs). The call requires a
  * caller-retained `Idempotency-Key`: the same key and body return the same jobId.
  */
 export interface VastuJobsRequest extends VastuUsageAttribution {
   operation: 'assessments' | 'plan-analyze' | 'plan-report';
-  items: Array<{ id: string; input: VastuAssessmentsRequest | VastuPlanAnalyzeRequest | VastuPlanReportRequest }>;
+  items: Array<{ id: string; input: VastuAssessmentsRequest | VastuPlanAnalyzeRequest | VastuPlanReportRequest | VastuJobsFlat }>;
+  /** Plans that several items share, by a name you choose. An item sends that name as `input.plan`. */
+  plans?: Record<string, VastuHomePlan>;
   /** An active webhook on this account that receives the final job event. */
   webhookId?: string;
 }
@@ -1320,14 +1344,18 @@ export interface VastuChatUploadFile {
 }
 
 export interface VastuAuditFloorPlanDetailedRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   merchantCatalogId?: string;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
 }
 export interface VastuAuditFloorPlanRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   merchantCatalogId?: string;
   headingErrorDeg?: number;
   positionErrorM?: number;
@@ -1342,6 +1370,8 @@ export interface VastuAuditSingleRoomRequest extends VastuUsageAttribution {
   "zone": string;
 }
 export interface VastuCompareBeforeAfterRemedyRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "text"?: string;
   "remedies": Array<{ "room"?: string; "name"?: string; "roomType"?: string; "toZone": string; "zone"?: string; }>;
@@ -1390,9 +1420,11 @@ export interface VastuElementsBalanceSuggestRequest extends VastuUsageAttributio
   "excess"?: Array<string>;
 }
 export interface VastuElementsDistributionRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
 }
 export interface VastuEntranceObstructionCheckRequest extends VastuUsageAttribution {
   headingErrorDeg?: number;
@@ -1402,10 +1434,12 @@ export interface VastuEntranceObstructionCheckRequest extends VastuUsageAttribut
   "distanceMeters"?: number;
 }
 export interface VastuEntrancePadaRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
-  "doorXY": Array<number>;
+  "plotPolygon"?: Array<Array<number>>;
+  "doorXY"?: Array<number>;
   "bearingDeg"?: number;
 }
 export interface VastuEntranceRecommendRequest extends VastuUsageAttribution {
@@ -1424,23 +1458,29 @@ export interface VastuFusionChartRequest extends VastuUsageAttribution {
   "facing"?: string;
 }
 export interface VastuMandalaProject81PadaRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
+  "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
   "doorXY"?: Array<number>;
 }
 export interface VastuMandalaProject9ZoneRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
+  "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
   "doorXY"?: Array<number>;
 }
 export interface VastuMandalaProjectBrahmasthanRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
+  "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
   "doorXY"?: Array<number>;
 }
@@ -1585,6 +1625,8 @@ export interface VastuPlacementWindowRequest extends VastuUsageAttribution {
   "longitude"?: number;
 }
 export interface VastuPlanAnalyzeRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   merchantCatalogId?: string;
   rulesVersion?: string;
   receipt?: boolean;
@@ -1592,7 +1634,7 @@ export interface VastuPlanAnalyzeRequest extends VastuUsageAttribution {
   inputUnits?: VastuPlanUnits;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "fittings"?: { "bedHead"?: string; "cook"?: string; "toiletSeat"?: string; "prayer"?: string; "desk"?: string; }; "polygon"?: Array<Array<number>>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "plot"?: Record<string, VastuJsonValue>;
   "zoneResolution"?: 8 | 16 | 32;
 }
@@ -1651,7 +1693,9 @@ export interface VastuPlanOptimizeRequest extends VastuUsageAttribution {
   "includeSvg"?: boolean;
 }
 export interface VastuPlanReportRequest extends VastuUsageAttribution {
-  "rooms": Array<{ "name"?: string; "room"?: string; "roomType"?: string; "label"?: string; "zone"?: string; "direction"?: string; "x"?: number; "y"?: number; "w"?: number; "h"?: number; "width"?: number; "height"?: number; "polygon"?: Array<VastuJsonValue>; "outline"?: Array<VastuJsonValue>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number; "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
+  "rooms"?: Array<{ "name"?: string; "room"?: string; "roomType"?: string; "label"?: string; "zone"?: string; "direction"?: string; "fittings"?: { "bedHead"?: string; "cook"?: string; "toiletSeat"?: string; "prayer"?: string; "desk"?: string; }; "x"?: number; "y"?: number; "w"?: number; "h"?: number; "width"?: number; "height"?: number; "polygon"?: Array<VastuJsonValue>; "outline"?: Array<VastuJsonValue>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number; "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   units?: VastuPlanUnits;
   inputUnits?: VastuPlanUnits;
   headingErrorDeg?: number;
@@ -1676,19 +1720,36 @@ export interface VastuPlanImportImageRequest extends VastuUsageAttribution {
 export interface VastuPlanImportPdfRequest extends VastuPlanImportImageRequest { page: number; }
 export type VastuPlanImportImageResponse = VastuResponse<VastuPlanImportData>;
 export type VastuPlanImportPdfResponse = VastuResponse<VastuPlanImportData>;
+/** A plan file and the Vastu report to make from it. */
+export type VastuPlanInstantReportRequest = VastuUsageAttribution & {
+  /** The body of the report call, without property: the plan file is the property. */
+  report: { reportType: string; lang?: string; branding?: Record<string, VastuJsonValue>; [option: string]: VastuJsonValue | undefined };
+  /** Which floor the report is about, when the file has more than one. */
+  storey?: string | number;
+} & (
+  | { format: 'image'; plan: VastuPlanImportImageRequest }
+  | { format: 'pdf'; plan: VastuPlanImportPdfRequest }
+  | { format: 'dxf'; plan: VastuPlanImportDxfRequest }
+  | { format: 'ifc'; plan: VastuPlanImportIfcRequest }
+);
+export type VastuPlanInstantReportResponse = VastuResponse<VastuPlanInstantReportData>;
 
 export interface VastuPlanUploadRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   merchantCatalogId?: string;
   units?: VastuPlanUnits;
   inputUnits?: VastuPlanUnits;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "fittings"?: { "bedHead"?: string; "cook"?: string; "toiletSeat"?: string; "prayer"?: string; "desk"?: string; }; "polygon"?: Array<Array<number>>; "holes"?: Array<Array<Array<number>>>; "multipolygons"?: Array<VastuPlanRegion>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "layout"?: Record<string, VastuJsonValue>;
   "asciiGrid"?: string;
   "plot"?: Record<string, VastuJsonValue>;
 }
 export interface VastuPlotExtensionsCutsRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
   "plotPolygon"?: Array<Array<number>>;
@@ -1702,9 +1763,11 @@ export interface VastuPlotOrientationRequest extends VastuUsageAttribution {
   "bearingDeg"?: number;
 }
 export interface VastuPlotRatioRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
+  "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
   "doorXY"?: Array<number>;
 }
@@ -1717,10 +1780,14 @@ export interface VastuPlotRoadOrientationRequest extends VastuUsageAttribution {
   "tPointFrom"?: string;
   "roadThrustFrom"?: string;
 }
+/** A home as plan/import-dxf, plan/import-image, plan/import-pdf, one storey of plan/import-ifc or plan/generate returned it. */
+export type VastuHomePlan = Record<string, unknown>;
 export interface VastuPlotShapeRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "plotPolygon": Array<Array<number>>;
+  "plotPolygon"?: Array<Array<number>>;
   "bearingDeg"?: number;
   "doorXY"?: Array<number>;
 }
@@ -1883,87 +1950,107 @@ export interface VastuRoomWaterStorageRequest extends VastuUsageAttribution {
   "longitude"?: number;
 }
 export interface VastuScoreComplianceIndexRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   rulesVersion?: string;
   receipt?: boolean;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "plot"?: Record<string, VastuJsonValue>;
 }
 export interface VastuScoreOverallRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   rulesVersion?: string;
   receipt?: boolean;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "plot"?: Record<string, VastuJsonValue>;
 }
 export interface VastuScoreZoneWiseRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   rulesVersion?: string;
   receipt?: boolean;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "plot"?: Record<string, VastuJsonValue>;
 }
 export interface VastuSpecializedCommercialRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedEducationalRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedFactoryRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedHospitalRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedResidentialRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedRestaurantRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
   "lon"?: number;
 }
 export interface VastuSpecializedTempleRequest extends VastuUsageAttribution {
+  /** The home as an earlier call returned it. Send it instead of the fields that describe the home. */
+  plan?: VastuHomePlan;
   headingErrorDeg?: number;
   positionErrorM?: number;
-  "rooms": Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
+  "rooms"?: Array<{ "name": string; "roomType"?: string; "zone"?: string; "direction"?: string; "polygon"?: Array<Array<number>>; "area"?: number;  "headingErrorDeg"?: number; "positionErrorM"?: number; }>;
   "facing"?: string;
   "buildingFacing"?: string;
   "lat"?: number;
@@ -2082,7 +2169,7 @@ export interface VastuArHeatmapRasterData {
 export interface VastuArRoomCaptureData {
   "method": "room-capture";
   "schema": "vedika.roomCapture/1";
-  "capture": { "captureId": string; "capturedAtEpoch": number; "device": Record<string, VastuJsonValue>; "north": Record<string, VastuJsonValue>; "floorIndex": number; "outline": { "polygon": Array<Array<number>>; "source": "traced"; "width": number; "length": number; "areaM2": number; "geometry"?: { "polygon"?: VastuJsonValue; "holes"?: Array<VastuJsonValue>; "multipolygons"?: Array<VastuJsonValue>; }; }; "originShiftM": Array<number>; "roomCount": number; "openingCount": number; "units"?: "m"; "inputUnits"?: "m" | "ft" | "mm" | "in" | "metres"; };
+  "capture": { "captureId": string; "capturedAtEpoch": number; "device": Record<string, VastuJsonValue>; "north": Record<string, VastuJsonValue>; "floorIndex": number; "outline": { "polygon": Array<Array<number>>; "source": "traced"; "width": number; "length": number; "areaM2": number; "geometry"?: { "polygon"?: VastuJsonValue; "holes"?: Array<VastuJsonValue>; "multipolygons"?: Array<VastuJsonValue>; }; }; "originShiftM": Array<number>; "misfitM"?: number; "roomCount": number; "openingCount": number; "units"?: "m"; "inputUnits"?: "m" | "ft" | "mm" | "in" | "metres"; };
   "rooms": Array<{ "id": string; "label": string | null; "roomType": string | null; "zone": "NW" | "N" | "NE" | "W" | "CENTER" | "E" | "SW" | "S" | "SE"; "zoneBasis": string; "areaM2": number; "centroid": Array<number>; "heightM": number | null; "openingCount": number; "polygon": Array<Array<number>>; "geometry"?: { "polygon"?: VastuJsonValue; "holes"?: Array<VastuJsonValue>; "multipolygons"?: Array<VastuJsonValue>; }; }>;
   "derivedRequests": { "planAnalyze": VastuJsonValue; "auditFloorPlanDetailed": VastuJsonValue; "scanQuality": VastuJsonValue; "anchorRecommendations": VastuJsonValue | null; };
   "planAnalysis": VastuJsonValue;
@@ -2099,6 +2186,7 @@ export interface VastuArRoomCaptureData {
   "uncertainty"?: VastuMeasurementUncertainty;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "auditStatus"?: { "status": "accepted" | "provisional"; "reasons": Array<string>; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuArScanQualityData {
   "grade": "A" | "B" | "C" | "D" | "F" | null;
@@ -2222,7 +2310,7 @@ export interface VastuArchiveTierData {
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
 }
 export interface VastuAssessmentBatchData {
-  "results": Array<{ "id": string; "status": number; "response": { "success": boolean; "data"?: { "system": "vastu"; "method": "listing-assessment"; "status": "assessed" | "insufficient_data"; "score"?: number; "confidence": number; "badgeEligibility": { "inputSource": "seller-supplied" | "plan-derived" | "measured"; "badge": "plan-derived" | "measured" | null; "eligible": boolean; "variant": "standard" | "low_confidence" | null; "confidence"?: number; "fullBadgeThreshold"?: number; "minimumConfidence"?: number; "reason": string; }; "findings"?: Array<Record<string, VastuJsonValue>>; "maxScore"?: number; "grade"?: string | null; "gradeLabel"?: string | null; "scoreBreakdown"?: Record<string, VastuJsonValue> | null; "confidenceBasis": Record<string, VastuJsonValue>; "entrance"?: Record<string, VastuJsonValue> | null; "scanQuality"?: Record<string, VastuJsonValue> | null; "zoneReference"?: Record<string, VastuJsonValue> | null; "sources"?: Array<{ "source": string; "scope": string; "verified": boolean; "classification": "classical" | "convention" | "computed"; "tradition"?: string; }>; "verified"?: boolean; "tradition"?: string; "reason"?: string; "requiredConfidence"?: number; "missingData"?: Array<string>; "reScanSuggestions"?: Array<string>; "charged"?: boolean; "meta": Record<string, VastuJsonValue>; "listingId"?: VastuJsonValue; "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20"; }; "error"?: string; "code"?: string; "billing"?: { "charged": number; "currency": string; "balanceBefore": number; "balanceAfter": number; "endpoint": string; "category": string; }; "meta"?: { "source"?: string; "engine": "vedika-intelligence"; "version": string; "dataSource"?: "vedika-ephemeris"; }; }; }>;
+  "results": Array<{ "id": string; "status": number; "response": { "success": boolean; "data"?: { "system": "vastu"; "method": "listing-assessment"; "status": "assessed" | "insufficient_data"; "score"?: number; "confidence": number; "badgeEligibility": { "inputSource": "seller-supplied" | "plan-derived" | "measured"; "badge": "plan-derived" | "measured" | null; "eligible": boolean; "variant": "standard" | "low_confidence" | null; "confidence"?: number; "fullBadgeThreshold"?: number; "minimumConfidence"?: number; "reason": string; }; "findings"?: Array<Record<string, VastuJsonValue>>; "maxScore"?: number; "grade"?: string | null; "gradeLabel"?: string | null; "scoreBreakdown"?: Record<string, VastuJsonValue> | null; "confidenceBasis": Record<string, VastuJsonValue>; "entrance"?: Record<string, VastuJsonValue> | null; "scanQuality"?: Record<string, VastuJsonValue> | null; "zoneReference"?: Record<string, VastuJsonValue> | null; "sources"?: Array<{ "source": string; "scope": string; "verified": boolean; "classification": "classical" | "convention" | "computed"; "tradition"?: string; }>; "verified"?: boolean; "tradition"?: string; "reason"?: string; "requiredConfidence"?: number; "missingData"?: Array<string>; "reScanSuggestions"?: Array<string>; "charged"?: boolean; "meta": Record<string, VastuJsonValue>; "listingId"?: VastuJsonValue; "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20"; "remedySteps"?: Array<VastuRemedySteps>; }; "error"?: string; "code"?: string; "billing"?: { "charged": number; "currency": string; "balanceBefore": number; "balanceAfter": number; "endpoint": string; "category": string; }; "meta"?: { "source"?: string; "engine": "vedika-intelligence"; "version": string; "dataSource"?: "vedika-ephemeris"; }; }; }>;
   "summary": { "total": number; "succeeded": number; "failed": number; };
   "billingBasis": string;
   "execution": "synchronous";
@@ -2261,6 +2349,7 @@ export interface VastuAssessmentData {
   "uncertainty"?: VastuMeasurementUncertainty;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuAuspiciousFacingData {
   "purpose": string;
@@ -2328,7 +2417,7 @@ export interface VastuCatalogReferenceData {
   "remedies"?: Array<{ "remedyKey"?: string; "remedyParams"?: Record<string, VastuJsonValue>; "defectCode"?: string; "remedy"?: string; "classification"?: string; "source"?: string; }>;
   "featureCount"?: number;
   "features"?: Array<Record<string, VastuJsonValue>>;
-  "rangeClassification"?: "convention";
+  "rangeClassification"?: "classical";
   "rangeSource"?: string;
   "sources"?: Array<string>;
   "verified": boolean;
@@ -2337,6 +2426,7 @@ export interface VastuCatalogReferenceData {
   "referenceVersion": string;
   "zoneRemedies"?: Array<{ "zone"?: string; "remedy"?: string; "remedyKey"?: string; "remedyParams"?: Record<string, VastuJsonValue>; "classification"?: string; "source"?: string; }>;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuChatUploadData {
   "success": true;
@@ -2388,6 +2478,7 @@ export interface VastuComplianceIndexData {
   "scoreNote"?: string;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuDetailedFloorPlanAuditData {
   "score": number | null;
@@ -2415,6 +2506,7 @@ export interface VastuDetailedFloorPlanAuditData {
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
   "gradeStatus"?: "computed" | "accepted" | "provisional";
   "gradeReasons"?: Array<string>;
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuDirectionCorrectData {
   "input": Record<string, VastuJsonValue>;
@@ -2556,6 +2648,16 @@ export interface VastuFeedListingsData {
   "dryRun"?: boolean;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
 }
+export interface VastuFittingRow {
+  "room": string | null;
+  "item": "bedHead" | "cook" | "toiletSeat" | "prayer" | "desk";
+  "direction": "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+  "verdict": "good" | "fine" | "change";
+  "goodDirections": Array<"N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW">;
+  "reason": string;
+  "source": string;
+  "advice"?: string;
+}
 export interface VastuFloorPlanAuditData {
   "score": number | null;
   "grade": string | null;
@@ -2576,6 +2678,7 @@ export interface VastuFloorPlanAuditData {
   "merchantCatalogRevision"?: number;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuFloorRulesData {
   "masterBedroomFloor": number;
@@ -2678,6 +2781,9 @@ export interface VastuMandalaProjectionData {
   "bearingDeg": number;
   "sources": Array<string>;
   "verified": boolean;
+  "marma"?: Record<string, VastuJsonValue>;
+  "labelledGrid"?: Record<string, VastuJsonValue>;
+  "mandalaSvg"?: string;
   "bearingAssumedNorth"?: boolean;
   "classification"?: string;
   "computed"?: boolean;
@@ -2690,7 +2796,7 @@ export interface VastuMandalaReferenceData {
   "zones"?: Array<{ "remedyKey"?: string; "remedyParams"?: Record<string, VastuJsonValue>; "zone"?: string; "deity"?: string; "element"?: string; "remedy"?: string; "source"?: string; "sourceClassification"?: string; "remedyClassification"?: string; "remedySource"?: string; "prescribed"?: Array<string>; "forbidden"?: Array<string>; "verseBackedRooms"?: Array<string>; "verseBackedRoomsSource"?: string; "deityClassification"?: string; "deitySource"?: string; "elementClassification"?: string; "elementSource"?: string; }>;
   "devataCount"?: number;
   "devatas"?: Array<Record<string, VastuJsonValue>>;
-  "cells"?: Array<{ "id"?: string; "padaNumber"?: number; "row"?: number; "col"?: number; "zone"?: string; "isBrahmasthan"?: boolean; "devata"?: string | null; "source"?: string; "devataVerified"?: boolean; "devataNameVerified"?: boolean; "placementClassification"?: string; "placementSource"?: string; "polygon"?: Array<Array<number>>; "centroid"?: Array<number>; "area"?: number; "insidePlot"?: boolean; }>;
+  "cells"?: Array<{ "id"?: string; "padaNumber"?: number; "row"?: number; "col"?: number; "zone"?: string; "isBrahmasthan"?: boolean; "devata"?: string | null; "devatas"?: Array<string>; "source"?: string; "devataVerified"?: boolean; "devataNameVerified"?: boolean; "placementClassification"?: string; "placementSource"?: string; "polygon"?: Array<Array<number>>; "centroid"?: Array<number>; "area"?: number; "insidePlot"?: boolean; }>;
   "padaCount"?: number;
   "grid"?: Record<string, VastuJsonValue>;
   "sources"?: Array<string>;
@@ -2760,6 +2866,7 @@ export interface VastuOverallScoreData {
   "scoreNote"?: string;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuPlacementData {
   "system": string;
@@ -2825,6 +2932,8 @@ export interface VastuPlanAuditData {
   "gradeReasons"?: Array<string>;
   "directionalScoreStatus"?: "computed" | "needs_facing";
   "directionalScoreMessage"?: string;
+  "fittings"?: Array<VastuFittingRow>;
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuPlanConvertUnitsData {
   "plan": Record<string, VastuJsonValue>;
@@ -2909,13 +3018,13 @@ export interface VastuPlanGenerateData {
 }
 export interface VastuPlanImportData {
   "plan": { "plot": { "polygon": Array<Array<number>>; "width": number | null; "length": number | null; }; "rooms": Array<{ "id": string; "name": string; "roomType": string; "label": string; "polygon": Array<Array<number>>; }>; "openings": Array<{ "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; }>; "entrance": { "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; } | null; "importReview": { "northKnown": boolean; "scaleKnown": boolean; "analysisReady": boolean; "coordinateFrame": "north-up" | "drawing-up"; "units": "m" | "drawing-units"; }; "units"?: "m" | "drawing-units"; };
-  "storeys"?: Array<{ "index": number; "label": string; "roomCount": number; "plan": { "plot": { "polygon": Array<Array<number>>; "width": number | null; "length": number | null; }; "rooms": Array<{ "id": string; "name": string; "roomType": string; "label": string; "polygon": Array<Array<number>>; }>; "openings": Array<{ "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; }>; "entrance": { "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; } | null; "importReview": { "northKnown": boolean; "scaleKnown": boolean; "analysisReady": boolean; "coordinateFrame": "north-up" | "drawing-up"; "units": "m" | "drawing-units"; }; "units"?: "m" | "drawing-units"; }; "scale": { "metersPerUnit": number | null; "source": string; }; "needsReview": Array<{ "field": string; "reason": string; }>; "analysisReady": boolean; }>;
+  "storeys"?: Array<{ "index": number; "label": string; "roomCount": number; "plan": { "plot": { "polygon": Array<Array<number>>; "width": number | null; "length": number | null; }; "rooms": Array<{ "id": string; "name": string; "roomType": string; "label": string; "polygon": Array<Array<number>>; }>; "openings": Array<{ "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; }>; "entrance": { "start": Array<number>; "end": Array<number>; "kind": "door" | "window" | "opening"; } | null; "importReview": { "northKnown": boolean; "scaleKnown": boolean; "analysisReady": boolean; "coordinateFrame": "north-up" | "drawing-up"; "units": "m" | "drawing-units"; }; "units"?: "m" | "drawing-units"; }; "scale": { "metersPerUnit": number | null; "source": string; }; "needsReview": Array<{ "field": string; "reason": string; "label"?: string; }>; "analysisReady": boolean; }>;
   "north": { "bearingDeg": number | null; "confidence": number; "source": string; };
   "scale": { "metersPerUnit": number | null; "source": string; };
   "dimensions": Array<{ "text": string; "start": Array<number>; "end": Array<number>; "confidence": number; }>;
   "confidence": Record<string, VastuJsonValue>;
   "warnings"?: Array<{ "code": "plot-is-image-frame" | "multiple-storeys"; "message": string; }>;
-  "needsReview": Array<{ "field": string; "reason": string; }>;
+  "needsReview": Array<{ "field": string; "reason": string; "label"?: string; }>;
   "analysisReady": boolean;
   "source": { "method": "vector" | "ocr" | "vision"; "document": { "page": number; "pageCount": number; } | null; };
   "usage": { "inputTokens": number; "outputTokens": number; "computeMicros": number; "cpuMicros": number; "deliveryBytes": number; };
@@ -2953,6 +3062,12 @@ export interface VastuPlanImportIfcData {
   "inputUnits"?: string;
   "metresPerInputUnit"?: number;
   "canonicalUnits"?: "m";
+}
+export interface VastuPlanInstantReportData {
+  "reading": VastuJsonValue | null;
+  "report": VastuJsonValue | null;
+  "reportNotMade"?: { "code": "PLAN_NEEDS_REVIEW" | "STOREY_NEEDED" | "PLAN_LACKS_WHAT_THE_REPORT_NEEDS"; "message": string; "lookAt": VastuJsonValue | null; };
+  "charges": Array<{ "part": "reading" | "report"; "endpoint": string; "charged": string; "chargedMillicents": number; "currency": string; }>;
 }
 export interface VastuPlanOptimizeData {
   "before": Record<string, VastuJsonValue>;
@@ -3306,6 +3421,15 @@ export interface VastuRemedyComparisonData {
   "verified"?: boolean;
   "notAssessed"?: Array<{ "room": string; "zone": string; "reason": "no placement rule for this space type"; "graded": false; }>;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
+}
+export interface VastuRemedySteps {
+  "code": string;
+  "room": string | null;
+  "zone": "NE" | "N" | "NW" | "W" | "SW" | "S" | "SE" | "E" | "CENTER";
+  "steps": Array<{ "step": "weight" | "today" | "arrange" | "custom" | "owner" | "tenant" | "leave"; "advice": string; "source"?: string; }>;
+  "remedyClassification": "convention";
+  "remedySource": string;
 }
 export interface VastuRoadOrientationData {
   "roadAnalysis": Array<Record<string, VastuJsonValue>>;
@@ -3352,6 +3476,7 @@ export interface VastuRoomData {
   "merchantCatalogId"?: string;
   "merchantCatalogRevision"?: number;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuRuleVersionsData {
   "currentVersion": string;
@@ -3384,7 +3509,7 @@ export interface VastuScansDeleteData {
   "settlement"?: string;
   "alreadyDeleted"?: boolean;
   "receiptId"?: string;
-  "deletionReceipt"?: { "schemaVersion": 1; "kind": "scan-deletion"; "scanId": string; "scope": "saved-scan-record"; "removed": Array<{ "kind": string; "artifactId": string; }>; "scopeNote"?: string; "deletedByAccountHash": string; "deletedAtEpoch": number; "deletedAt": string; "hashAlgorithm": "SHA-256"; "receiptId": string; "receiptHash": string; };
+  "deletionReceipt"?: { "schemaVersion": 1; "kind": "scan-deletion" | "scan-deletion-preview"; "scanId": string; "scope": "saved-scan-record" | "synthetic-scan"; "removed": Array<{ "kind": string; "artifactId": string; }>; "scopeNote"?: string; "deletedByAccountHash": string; "deletedAtEpoch": number; "deletedAt": string; "hashAlgorithm": "SHA-256" | "none"; "receiptId": string; "receiptHash": string; };
 }
 export interface VastuScansListData {
   "scans": Array<VastuJsonValue>;
@@ -3399,6 +3524,7 @@ export interface VastuScansRetrieveData {
   "persistence": "account-store" | "preview-only";
   "previewNote"?: string;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuScansSaveData {
   "scan": VastuJsonValue;
@@ -3408,6 +3534,7 @@ export interface VastuScansSaveData {
   "previewNote"?: string;
   "deviceAttestation"?: VastuJsonValue;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuScansTimelapseData {
   "propertyId": string;
@@ -3436,6 +3563,7 @@ export interface VastuSingleRoomAuditData {
   "merchantCatalogId"?: string;
   "merchantCatalogRevision"?: number;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuSpecializedAuditData {
   "system": string;
@@ -3460,6 +3588,7 @@ export interface VastuSpecializedAuditData {
   "uncertainty"?: VastuMeasurementUncertainty;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export interface VastuSunPathData {
   "input": { "lat": number; "lon": number; "date": string; };
@@ -3568,6 +3697,7 @@ export interface VastuZoneWiseScoreData {
   "scoreNote"?: string;
   "rulesVersion"?: "vastu-rules-2026-09-23" | "vastu-rules-2026-10-04" | "vastu-rules-2026-10-18" | "vastu-rules-2026-10-20";
   "receipt"?: { "format": "JWS"; "token": string; "verifyUrl": string; "keyUrl": string; };
+  "remedySteps"?: Array<VastuRemedySteps>;
 }
 export type VastuArScanQualityResponse = VastuResponse<VastuArScanQualityData>;
 export type VastuArTrueNorthCalibrateResponse = VastuResponse<VastuArTrueNorthData>;
@@ -4133,6 +4263,7 @@ export interface VastuOperationContracts {
   "plan/import-ifc": { method: 'POST'; request: VastuPlanImportIfcRequest; auth: VastuApiKeyAuth; response: VastuPlanImportIfcResponse; error: VastuErrorResponse };
   "plan/import-image": { method: 'POST'; request: VastuPlanImportImageRequest; auth: VastuApiKeyAuth; response: VastuPlanImportImageResponse; error: VastuErrorResponse };
   "plan/import-pdf": { method: 'POST'; request: VastuPlanImportPdfRequest; auth: VastuApiKeyAuth; response: VastuPlanImportPdfResponse; error: VastuErrorResponse };
+  "plan/instant-report": { method: 'POST'; request: VastuPlanInstantReportRequest; auth: VastuApiKeyAuth; response: VastuPlanInstantReportResponse; error: VastuErrorResponse };
   "plan/upload": { method: 'POST'; request: VastuPlanUploadRequest; auth: VastuApiKeyAuth; response: VastuPlanUploadResponse; error: VastuErrorResponse };
   "plot/extensions-cuts": { method: 'POST'; request: VastuPlotExtensionsCutsRequest; auth: VastuApiKeyAuth; response: VastuPlotExtensionsCutsResponse; error: VastuErrorResponse };
   "plot/orientation": { method: 'POST'; request: VastuPlotOrientationRequest; auth: VastuApiKeyAuth; response: VastuPlotOrientationResponse; error: VastuErrorResponse };
@@ -4645,28 +4776,35 @@ export interface PastLifeResult {
 
 /** Daily bundle combining multiple daily insights */
 export interface DailyBundle {
-  /** Daily horoscope */
+  /** The horoscope of one sign */
   horoscope: {
     sign: string;
     prediction: string;
     luckyNumber: number;
     luckyColor: string;
   };
-  /** Panchang summary for today */
+  /** The horoscopes of all twelve signs */
+  horoscopes: Array<DailyBundle['horoscope']>;
+  /** Today's panchang */
   panchang: {
-    tithi: string;
-    nakshatra: string;
-    yoga: string;
-    karana: string;
+    tithi: { name: string; number: number; paksha: string };
+    nakshatra: { name: string; number: number; pada: number; lord: string };
+    yoga: { name: string; number: number };
+    karana: { name: string; number: number };
   };
-  /** Tarot card of the day */
+  /** The running tithi, from when to when */
+  tithiForecast: { name: string; number: number; paksha: string; startsAt: string; endsAt: string; summary: string };
+  weekday: string;
+  /** Julian day the bundle was computed for */
+  dateJd: number;
+  /** @deprecated The API does not send this; it is always undefined. */
   tarotCard?: TarotCard;
-  /** Daily mantra */
+  /** @deprecated The API does not send this; it is always undefined. */
   mantra?: { text: string; transliteration: string };
-  /** Daily crystal */
+  /** @deprecated The API does not send this; it is always undefined. */
   crystal?: { name: string; properties: string[] };
-  /** Date for this bundle */
-  date: string;
+  /** @deprecated The API does not send this; it is always undefined. */
+  date?: string;
 }
 
 /** All dasha systems result */
@@ -4820,8 +4958,7 @@ export interface EnhancedQuestionQuery extends QuestionQuery, QuestionGeneration
   /**
    * `true` lets the answer search the web and read pages, such as a link in the
    * question; the model decides on each turn whether a search helps. Each search
-   * costs USD 0.02, at most 5 for one answer. Works on `speed: 'pro-ultra'`; other
-   * speeds ignore it. The pages come back as `webSearch` on the answer, or as a
+   * costs USD 0.02, at most 5 for one answer. The pages come back as `webSearch` on the answer, or as a
    * `web_search` event on a stream.
    */
   webSearch?: boolean;
@@ -4831,9 +4968,10 @@ export interface EnhancedQuestionQuery extends QuestionQuery, QuestionGeneration
    */
   systemPrompt?: string;
   /**
-   * The answer style, instead of the one picked from the question. On Pro Ultra
+   * The answer style, instead of the one picked from the question.
    * `'vedic'`, `'western'`, `'kp'` and `'vastu'` also pick the chart system when
    * `system` is not set, and it is kept with the chat.
+   * `'numerology'`, `'faith'` and `'general'` are accepted and change nothing.
    */
   promptSystem?: 'vedic' | 'kp' | 'western' | 'vastu' | 'numerology' | 'faith' | 'general';
 }

@@ -1,6 +1,6 @@
 /**
  * Photos sent with a question (`images` on the query), for example a photo of a
- * kundli chart. Needs `speed: 'pro-ultra'`.
+ * kundli chart.
  */
 import { InvalidInputError } from './exceptions';
 import { encodePalmImage } from './palmistry';

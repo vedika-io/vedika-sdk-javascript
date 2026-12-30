@@ -325,3 +325,30 @@ export function voiceMeta(header: string): any {
     return undefined;
   }
 }
+
+/** A drawn card sits under `card`, and `isReversed` beside it says which way up it fell. */
+function tarotCardOf(drawn: any): any {
+  if (!drawn?.card) return drawn;
+  return Object.assign(drawn, {
+    ...drawn.card,
+    orientation: drawn.isReversed ? 'reversed' : 'upright',
+    meaning: drawn.meaning ?? drawn.interpretation,
+  });
+}
+
+export function tarotCardOfTheDay(body: any): any {
+  const reply = payload(body);
+  return reply?.cardOfTheDay ? Object.assign(reply, tarotCardOf({ ...reply.cardOfTheDay })) : reply;
+}
+
+export function tarotDraw(body: any): any {
+  const reply = payload(body);
+  const reading: Reply = reply?.reading;
+  if (!reading) return reply;
+  return Object.assign(reply, {
+    spread: reading.spread?.id,
+    question: reading.question ?? undefined,
+    cards: list(reading.cards).map((c) => tarotCardOf({ ...c })),
+    interpretation: reading.summary,
+  });
+}

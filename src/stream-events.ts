@@ -14,19 +14,19 @@ import type { AnswerWebSearch } from './types';
 
 /** One option of an `ask_user` question. */
 export interface AskOption {
-  /** Up to 40 characters; also the text to send back when picked. */
+  /** Also the text to send back when picked. */
   label: string;
   description?: string;
-  /** At most one option per question. */
+  /** The model suggests this option. */
   recommended?: boolean;
   /** Up to 600 characters. */
   preview?: string;
 }
 
-/** One question of an ask: 2 to 4 options. */
+/** One question of an ask: up to 4 options, none when the person types the answer. */
 export interface AskQuestion {
   id: string;
-  /** Short chip label, up to 12 characters. */
+  /** A very short title, a word or two. */
   header: string;
   question: string;
   multi_select?: boolean;
@@ -124,7 +124,7 @@ export interface FinalAnswer {
   charts?: AnswerChart[];
   /** With `show`: the cards the turn chose to show. */
   cards?: AnswerCard[];
-  /** With `show: ['file']`: the files the turn made. */
+  /** The finished files the turn made, whatever `show` says. */
   files?: AnswerFile[];
   /** Set when the answer was written at a limit. */
   answerLimited?: AnswerLimited;

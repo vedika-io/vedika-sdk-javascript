@@ -1,5 +1,5 @@
 import { VedikaClient } from '../../src/client';
-import type { VastuJobsRequest, VastuReportQuestion } from '../../src/types';
+import type { VastuEntrancePadaRequest, VastuHomePlan, VastuJobsRequest, VastuReportQuestion } from '../../src/types';
 
 const request: VastuJobsRequest = { operation: 'assessments', items: [{ id: 'p1', input: { inputSource: 'plan-derived' } }] };
 const ask: VastuReportQuestion = { question: 'What first?', reportRef: { type: 'upload', id: 'vup_0123456789abcdef0123456789abcdef' } };
@@ -7,6 +7,14 @@ const ask: VastuReportQuestion = { question: 'What first?', reportRef: { type: '
 const wrongOperation: VastuJobsRequest = { operation: 'score/overall', items: [] };
 // @ts-expect-error Each item carries its assessment under `input`.
 const wrongItem: VastuJobsRequest = { operation: 'assessments', items: [{ id: 'p1', assessment: { inputSource: 'plan-derived' } }] };
+
+// A home goes on as the plan an earlier call returned, and a building sends each flat type once.
+const plan: VastuHomePlan = { plot: { width: 9, length: 9 }, rooms: [{ name: 'Kitchen', x: 6, y: 0, w: 3, h: 3 }] };
+const door: VastuEntrancePadaRequest = { plan };
+const building: VastuJobsRequest = {
+  operation: 'plan-analyze', plans: { '2bhk': plan },
+  items: [{ id: 'A-101', input: { plan: '2bhk' } }, { id: 'A-102', input: { plan: '2bhk', placed: { mirrored: true, turnedDeg: 90 } } }],
+};
 
 async function checked(client: VedikaClient): Promise<void> {
   const queued = await client.vastuJobSubmit(request, { idempotencyKey: 'saved-job-7' });
@@ -34,4 +42,4 @@ async function checked(client: VedikaClient): Promise<void> {
   await client.vastuJobSubmit(request);
   void [maxCharge, pending, next, code, requested, assessed, eligible];
 }
-void [ask, wrongOperation, wrongItem, checked];
+void [ask, wrongOperation, wrongItem, checked, door, building];

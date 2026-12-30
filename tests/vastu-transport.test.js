@@ -24,8 +24,8 @@ const POST_OPS = ['plan/import-dxf', 'plan/export-dxf', 'plan/export-ifc', 'plan
 describe('Vastu transport verb parity', () => {
   test('typed inventory exposes every mounted logical operation exactly once', () => {
     const operations = VedikaClient.VASTU_OPERATIONS;
-    expect(operations).toHaveLength(147);
-    expect(new Set(operations).size).toBe(147);
+    expect(operations).toHaveLength(148);
+    expect(new Set(operations).size).toBe(148);
     expect(operations).toEqual(expect.arrayContaining([
       'reference/gate-obstructions',
       'entrance/obstruction-check',
@@ -34,6 +34,7 @@ describe('Vastu transport verb parity', () => {
       'assessments',
       'plan/import-image',
       'plan/import-pdf',
+      'plan/instant-report',
       'ar/capture-merge',
       'plot/from-survey',
     ]));
@@ -41,7 +42,7 @@ describe('Vastu transport verb parity', () => {
 
   test('every operation exposes its generated method, request, response, auth, and error contract', () => {
     const contracts = VedikaClient.VASTU_OPERATION_CONTRACTS;
-    expect(Object.keys(contracts)).toHaveLength(147);
+    expect(Object.keys(contracts)).toHaveLength(148);
     for (const [operation, contract] of Object.entries(contracts)) {
       expect(contract.method).toMatch(/^(GET|POST|GET_OR_POST)$/);
       expect(contract.requestSchema === null || contract.requestSchema.startsWith('Vastu')).toBe(true);

@@ -97,11 +97,7 @@ export class AuthenticationError extends VedikaAPIError {
  * clears only in the new month or when the owner raises or removes it under
  * Billing) are never retried: they surface as this error with `code` set.
  *
- * Rate limits:
- * - Starter: 30 requests/minute
- * - Professional: 60 requests/minute
- * - Business: 120 requests/minute
- * - Enterprise: Custom limits
+ * Each plan has its own number of requests a minute: https://vedika.io/pricing
  *
  * @example
  * ```typescript
@@ -330,8 +326,7 @@ export class InvalidInputError extends ValidationError {
  * - Contact support if issue persists
  *
  * Response time depends on the route, request complexity, answer length and
- * selected tier. Configure timeouts for your application; tier names do not
- * guarantee a fixed duration.
+ * `effort`. Configure timeouts for your application.
  *
  * @example
  * ```typescript
@@ -376,26 +371,25 @@ export class ServerError extends VedikaAPIError {
 }
 
 /**
- * The Pro Ultra tier cannot serve right now (HTTP 503, `code`
+ * The model cannot serve right now (HTTP 503, `code`
  * `PRO_ULTRA_UNAVAILABLE`).
  *
  * The API refuses the request before it bills anything, so you are never
- * charged, and no other tier answers in its place. It is a `ServerError`, so
+ * charged. It is a `ServerError`, so
  * existing `instanceof ServerError` handling still catches it.
  *
  * The SDK retries it like any other 503: only a request that carries an
  * idempotency key (every `askQuestion` call does) is sent again, up to
  * `maxRetries`, and `askQuestionStream` is never retried. If it is still
- * unavailable after that, wait `retryAfter` seconds, or send the question on
- * another tier yourself with `speed`.
+ * unavailable after that, wait `retryAfter` seconds and ask again.
  *
  * @example
  * ```typescript
  * try {
- *   await client.askQuestion({ question, birthDetails, speed: 'pro-ultra' });
+ *   await client.askQuestion({ question, birthDetails });
  * } catch (error) {
  *   if (error instanceof ProUltraUnavailableError) {
- *     return client.askQuestion({ question, birthDetails, speed: 'standard' });
+ *     return showRetryMessage(error.retryAfter ?? 5);
  *   }
  *   throw error;
  * }
@@ -418,13 +412,12 @@ export interface ProUltraUnavailableDetails extends VedikaErrorDetails {
 }
 
 /**
- * A Pro Ultra question used its whole output budget before any answer text was
+ * A question used its whole output budget before any answer text was
  * written (HTTP 400, `code` `OUTPUT_BUDGET_EXHAUSTED`). You are not charged.
  *
- * It is only raised when the request had no birth chart to answer from. With a
- * chart, the same event is a normal response that reports `degraded: true`,
- * `degradedReason: 'budget_truncated'` and `finishReason: 'length'` in
- * `metadata`, and is not charged either.
+ * An answer that was cut after some text was written is a normal response
+ * instead: `metadata` has `degraded: true`, `degradedReason: 'budget_truncated'`
+ * and `finishReason: 'length'`, and it is not charged either.
  *
  * The SDK never retries it, and never raises `maxTokens` for you: the same
  * request would end the same way. Retry with a higher `maxTokens`, or set
@@ -439,8 +432,8 @@ export class OutputBudgetExhaustedError extends VedikaAPIError {
 }
 
 /**
- * The `code` values the AI question routes return for the delivery tier and
- * answer-length controls. Compare them with `error.code`:
+ * The `code` values the AI question routes return for the
+ * answer controls. Compare them with `error.code`:
  *
  * ```typescript
  * if (error instanceof VedikaAPIError && error.code === QuestionErrorCode.CONTROL_UNSUPPORTED_FOR_TIER) { ... }
@@ -448,15 +441,13 @@ export class OutputBudgetExhaustedError extends VedikaAPIError {
  *
  * | Code | HTTP | Meaning |
  * | --- | --- | --- |
- * | `CONTROL_UNSUPPORTED_FOR_TIER` | 400 | A control the selected tier cannot honour, such as `seed` on `pro-ultra`. Refused before billing. |
+ * | `CONTROL_UNSUPPORTED_FOR_TIER` | 400 | `seed` sent together with `speed: 'pro-ultra'`. Refused before billing. |
  * | `INVALID_DETAIL` | 400 | `detail` is not `brief`, `standard` or `detailed`. |
- * | `INVALID_STOP` | 400 | `stop` is not 1 to 4 strings of 1 to 64 characters. |
+ * | `INVALID_STOP` | 400 | `stop` has an empty string, or more than 8,192 bytes together. |
  * | `STOP_MATCHED_BEFORE_ANSWER` | 400 | A `stop` sequence matched before any answer text was written. Not charged; change or remove `stop`. On a stream it arrives as an `error` event. |
- * | `DETAIL_BUDGET_CONFLICT` | 400 | `detail: 'detailed'` with a `maxTokens` below 384 (not on `eco`). |
  * | `OUTPUT_BUDGET_EXHAUSTED` | 400 | See {@link OutputBudgetExhaustedError}. Not charged. |
  * | `PRO_ULTRA_UNAVAILABLE` | 503 | See {@link ProUltraUnavailableError}. Not charged. |
- * | `ECO_UNAVAILABLE` | 503 | The `eco` tier cannot serve right now. Not charged. |
- * | `VERSION_UNAVAILABLE` | 503 | The `'2.5'` standard version cannot serve right now. Not charged. |
+ * | `ECO_UNAVAILABLE`, `VERSION_UNAVAILABLE` | 503 | No longer sent: the levels they belong to are retired. Kept so that older code still compiles. |
  * | `ANSWER_DECLINED` | 400 | The model would not answer this message. Not charged; change it, or take it out of the conversation, because the same message ends the same way. On a stream it arrives as an `error` event. |
  * | `INVALID_SHOW` | 400 | `show` holds something other than `chart`, `art`, `card`, `file` or `questions`. Not charged. |
  * | `INVALID_TOOLS` | 400 | A tool definition is not valid. Not charged. |
@@ -464,7 +455,7 @@ export class OutputBudgetExhaustedError extends VedikaAPIError {
  * | `TOOL_RESULT_REFUSED` | 400 | A result of one of your tools was refused. Not charged. |
  * | `TOOL_REQUEST_REJECTED` | 400 | The model did not accept the request with your tools, such as a schema it cannot read. Not charged. |
  *
- * A `version` sent with a speed other than standard, or a `version` other than
+ * A `version` sent together with `speed: 'pro-ultra'`, or a `version` other than
  * `'2'` or `'2.5'`, is a 400 with `code` `VALIDATION_ERROR`.
  */
 export const QuestionErrorCode = {

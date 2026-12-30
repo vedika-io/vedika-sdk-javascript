@@ -56,8 +56,8 @@ test("a typed tool, toolChoice, a PDF by link and the caller's retry key go out 
   const typed = { type: "computer_20250124", name: "computer", display_width_px: 1024, display_height_px: 768 };
   const file = { type: "document", title: "report", source: { type: "url", url: "https://example.com/report.pdf" } };
   const toolset = { type: "computer_toolset_20260801" };
-  const query = { question: "q", birthDetails, speed: "pro-ultra", tools: [typed, toolset], toolChoice: { type: "any" }, attachments: [file] };
-  const want = { tools: [typed, toolset], toolChoice: { type: "any" }, attachments: [file] };
+  const query = { question: "q", birthDetails, speed: "pro-ultra", tools: [typed, toolset], toolChoice: { type: "any" }, model: "pro-ultra", thinking: { type: "disabled" }, attachments: [file] };
+  const want = { tools: [typed, toolset], toolChoice: { type: "any" }, model: "pro-ultra", thinking: { type: "disabled" }, attachments: [file] };
   const { made, post } = client(() => ({ response: "ok" }));
   await made.askQuestion(query, { idempotencyKey: "caller-key-0000001" });
   post.mockImplementation(async () => ({ data: Readable.from([Buffer.from(frame("completed", { response: "ok" }))]), headers: {} }));

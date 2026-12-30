@@ -6,7 +6,7 @@ const birthDetails = { datetime: "2000-01-01T00:00:00Z", latitude: 0, longitude:
 const pdf = new TextEncoder().encode("%PDF-1.7");
 const sentPdf = { type: "document", title: "reading.pdf", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjc=" } };
 const card = { tool: "vedika_dasha", data: { current: "Saturn" } };
-const file = { format: "excel", title: "Dasha", columns: ["Lord", "Years"], rows: [["शनि", 19], ["Mercury", 12.5]] };
+const file = { format: "file", id: "file_1", title: "दशा.csv", mimeType: "text/csv", sizeBytes: 34 };
 const delta = { id: "call_1", name: "order_status", partialJson: '{"ord' };
 const ask = { call_id: "c1", questions: [{ id: "1", header: "Topic", question: "Which one?", multi_select: false, options: [{ label: "Career" }, { label: "Marriage" }] }] };
 const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;

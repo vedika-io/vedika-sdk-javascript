@@ -225,3 +225,23 @@ test('voice details keep Hindi and Tamil letters', async () => {
     await new Promise((resolve) => voice.close(resolve));
   }
 });
+
+test('tarot card of the day', async () => {
+  answer('tarot-card-of-the-day');
+  const card = await client.tarot.cardOfTheDay();
+  const drawn = reply.data.cardOfTheDay;
+  expect(card.name).toBe(drawn.card.name);
+  expect(card.orientation).toBe(drawn.isReversed ? 'reversed' : 'upright');
+  expect(card.meaning).toBe(drawn.meaning);
+  expect(card.cardOfTheDay.card.name).toBe(drawn.card.name);
+});
+
+test('tarot draw', async () => {
+  answer('tarot-draw');
+  const reading = await client.tarot.draw('three-card');
+  const drawn = reply.data.reading;
+  expect(reading.spread).toBe('three-card');
+  expect(reading.cards.map((c) => c.name)).toEqual(drawn.cards.map((c) => c.card.name));
+  expect(reading.cards[0].meaning).toBe(drawn.cards[0].interpretation);
+  expect(reading.interpretation).toBe(drawn.summary);
+});

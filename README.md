@@ -15,7 +15,7 @@ Node.js 22 and later (tested on Node.js 22 and 24). Node.js 20 and older are end
 The SDK provides access to these Vedika capabilities:
 - ✅ **AI-Powered Chatbot Queries** (conversational astrology questions)
 - ✅ **Voice AI** (spoken answers in Indian languages and English; see `/api/v1/voice/pricing` for the current tiers and their languages)
-- ✅ **Fast, Standard, Eco & Pro Ultra Delivery Tiers** (availability varies by route and plan; response time depends on the request and selected tier)
+- ✅ **Two models: Vedika Pro Ultra and Vedika Pro Ultra Max** (choose with `model`; response time depends on the request)
 - ✅ **Multi-Turn Conversations** (maintain context via conversationId)
 - ✅ **Traditional Vedic Coverage** (birth charts, dashas, yogas, doshas, compatibility)
 - ✅ **Multi-Language Answers** (availability varies by operation and plan; see the current API reference)
@@ -49,41 +49,52 @@ const birthDetails = {
   timezone: '+05:30'
 };
 
-// Ask a conversational astrology question
-const response = await client.askQuestion({
-  question: 'What are my career prospects for this year?',
-  birthDetails,
-  // language: 'hi',  // Leave it out and the answer comes in the question's own language.
-  speed: 'standard'  // 'fast', 'standard' (default), 'eco' or 'pro-ultra'; availability varies by route and plan
-});
+async function main() {
+  // Ask a conversational astrology question
+  const response = await client.askQuestion({
+    question: 'What are my career prospects for this year?',
+    birthDetails,
+    // language: 'hi',  // Leave it out and the answer comes in the question's own language.
+    // model: 'pro-ultra-max',  // The stronger model. Leave it out for Vedika Pro Ultra.
+  });
 
-console.log(response.answer);
-console.log(`Conversation ID: ${response.conversationId}`);  // Use for multi-turn
-console.log(response.followUpSuggestions);  // Suggested next questions
-// Cost and wallet balance for this call are in the response metadata.
-console.log(response.metadata?.cost, response.metadata?.wallet);
+  console.log(response.answer);
+  console.log(`Conversation ID: ${response.conversationId}`);  // Use for multi-turn
+  console.log(response.followUpSuggestions);  // Suggested next questions
+  // Cost and wallet balance for this call are in the response metadata.
+  console.log(response.metadata?.cost, response.metadata?.wallet);
 
-// Continue conversation. Send the same birthDetails again; the response does
-// not echo them back.
-const followUp = await client.askQuestion({
-  question: 'Tell me about my marriage prospects',
-  birthDetails,
-  conversationId: response.conversationId  // Maintains context
-});
+  // Continue conversation. Send the same birthDetails again; the response does
+  // not echo them back.
+  const followUp = await client.askQuestion({
+    question: 'Tell me about my marriage prospects',
+    birthDetails,
+    conversationId: response.conversationId  // Maintains context
+  });
+  console.log(followUp.answer);
+}
+
+main();
 ```
 
 ### ES6 Modules
 
 ```javascript
+// ask.mjs
 import { VedikaClient } from '@vedika-io/sdk';
 
-const client = new VedikaClient({ apiKey: 'vk_live_...' });
+const client = new VedikaClient({ apiKey: process.env.VEDIKA_API_KEY });
 
-// Use async/await
 const response = await client.askQuestion({
   question: 'When should I start my new business?',
-  birthDetails: { /* ... */ }
+  birthDetails: {
+    datetime: '1990-06-15T14:30:00+05:30',
+    latitude: 28.6139,
+    longitude: 77.2090,
+    timezone: '+05:30'
+  }
 });
+console.log(response.answer);
 ```
 
 ### React Example
@@ -139,6 +150,14 @@ function AstrologyChat() {
 ### 🤖 AI Chatbot Queries
 
 ```javascript
+// The birth details the examples below use
+const birthInfo = {
+  datetime: '1990-06-15T14:30:00+05:30',
+  latitude: 28.6139,
+  longitude: 77.2090,
+  timezone: '+05:30'
+};
+
 // Conversational astrology with documented request fields
 const response = await client.askQuestion({
   question: 'When should I start my new business?',
@@ -155,7 +174,7 @@ const chart = await client.getBirthChart({
   datetime: '1990-06-15T14:30:00+05:30',
   latitude: 28.6139,
   longitude: 77.2090,
-  ayanamsa: 'lahiri'  // 8 ayanamsa systems supported
+  ayanamsa: 'lahiri'  // 16 ayanamsa systems supported
 });
 
 // V1 returns the complete wire envelope, including metadata.
@@ -169,7 +188,7 @@ console.log(chart.metadata);
 
 ```javascript
 // Get Vimshottari Dasha periods
-const dashas = await client.getDashas({ birthDetails: birthInfo });
+const dashas = await client.getDashas(birthInfo);
 
 dashas.mahadashas.forEach(dasha => {
   console.log(`${dasha.planet}: ${dasha.startDate} to ${dasha.endDate}`);
@@ -179,10 +198,12 @@ dashas.mahadashas.forEach(dasha => {
 ### 💑 Compatibility Analysis
 
 ```javascript
-// Ashtakoota matching for marriage compatibility
+// Ashtakoota matching for marriage compatibility: person1 is scored as the groom, person2 as the bride
+const groomBirthInfo = birthInfo;
+const brideBirthInfo = { datetime: '1992-03-21T09:15:00+05:30', latitude: 19.076, longitude: 72.8777, timezone: '+05:30' };
 const compatibility = await client.checkCompatibility({
-  person1: birthInfo1,
-  person2: birthInfo2
+  person1: groomBirthInfo,
+  person2: brideBirthInfo
 });
 
 console.log(`Total score: ${compatibility.totalScore}/36`);
@@ -314,12 +335,13 @@ console.log(`${hdType.type}: ${hdType.description}`);
 ### 💍 Matrimony (Advanced Matching)
 
 ```javascript
+// The groom comes first, then the bride: swapped, the match is read with the roles reversed.
 // Unified match (Vedic + KP)
-const match = await client.matrimony.unifiedMatch(person1, person2);
+const match = await client.matrimony.unifiedMatch(male, female);
 console.log(`Score: ${match.totalScore}/${match.maxScore} — ${match.verdict}`);
 
 // Dosha cancellation check
-const dosha = await client.matrimony.doshaCancellation(person1, person2);
+const dosha = await client.matrimony.doshaCancellation(male, female);
 console.log(`Cancelled: ${dosha.cancelled}`);
 ```
 
@@ -345,7 +367,7 @@ console.log(pastLife.interpretation);
 // Complete daily bundle
 const bundle = await client.daily.bundle();
 console.log(bundle.horoscope.prediction);
-console.log(`Tithi: ${bundle.panchang.tithi}`);
+console.log(`Tithi: ${bundle.panchang.tithi.name}`);
 
 // Daily horoscope for a sign
 const horoscope = await client.daily.horoscope('aries');
@@ -377,9 +399,9 @@ const career = await client.career.analysis(birthInfo);
 console.log(`Best fields: ${career.suitableFields.join(', ')}`);
 ```
 
-### 🏠 Vastu Shastra (148 operations)
+### 🏠 Vastu Shastra (149 operations)
 
-Vastu takes a building: a plot polygon, room list, and compass zone. All 148 operations use `/v2/astrology/vastu/`. `vastuOperation()` and the typed named helpers return the full `{success, data, billing?, meta?}` response. Generic helpers such as `vastu()` and `vastuScore()` return the data payload.
+Vastu takes a building: a plot polygon, room list, and compass zone. All 149 operations use `/v2/astrology/vastu/`. `vastuOperation()` and the typed named helpers return the full `{success, data, billing?, meta?}` response. Generic helpers such as `vastu()` and `vastuScore()` return the data payload.
 
 ```typescript
 const rooms = [
@@ -503,9 +525,32 @@ const answer = await sandbox.request('POST', '/sandbox/v2/palmistry/ask', {
 });
 ```
 
+### Skills and files
+
+`container` takes skills and goes with a question as you write it. A skill needs only its
+`skill_id`, such as `pdf`. A file the answer made is in `files`; pass its `id` to
+`downloadFile`, which returns the bytes. It is stored until you delete it.
+
+```javascript
+const fs = require('node:fs');
+const path = require('node:path');
+
+const answer = await client.askQuestion({
+  question: 'Make my chart a PDF',
+  birthDetails,
+  container: { skills: [{ skill_id: 'pdf' }] },
+});
+// The answer writes each file's name, so save into a new folder and never over a file.
+const folder = await fs.promises.mkdtemp('answer-files-');
+for (const file of answer.files ?? []) {
+  const bytes = await client.downloadFile(file.id);
+  await fs.promises.writeFile(path.join(folder, path.basename(file.title)), bytes, { flag: 'wx' });
+}
+```
+
 ## 🌍 Multi-Language Support
 
-Set the response language using the codes below. Availability varies by operation, delivery tier and plan; confirm your route in the [API reference](https://vedika.io/api-reference).
+Set the response language using the codes below. Availability varies by operation and plan; confirm your route in the [API reference](https://vedika.io/api-reference).
 
 ```javascript
 // Ask in Hindi
@@ -545,7 +590,7 @@ per-tier voice languages.
 `askVoice()` uploads recorded audio and returns audio or a text fallback. Check
 the current API catalog for voice tier availability, languages, access and pricing.
 
-Earlier tier ids (vedika-voice-lite, -standard, -premium and their older SKUs) are deprecated and still accepted; responses carry a Deprecation header. New integrations should use vedika-voice-turbo or vedika-voice-expressive. New integrations should send the tier header; calls without it get the legacy price for now.
+New integrations should send the tier header; calls without it get the legacy price for now.
 
 ```javascript
 // audioBlob is a recorded audio Blob, Buffer or ArrayBuffer.
@@ -563,6 +608,43 @@ if (voice.kind === 'binary') {
 }
 ```
 
+### Chat box on your site
+
+One script tag puts a chat with the AI agent on your page. It streams the answer and draws the
+charts, cards and files, and the agent's own questions, on a phone too.
+
+```html
+<script src="https://api.vedika.io/api/embed/chat/widget.js"
+        data-pass-url="/chat-pass" data-heading="Ask us" data-accent="#6d28d9"
+        data-greeting="Namaste! What would you like to know?"></script>
+```
+
+`data-pass-url` is an address on your own server. The box posts `{ previousPass }` to it; your
+server makes a pass with your API key and sends it back, so the key never reaches the page. Let
+only your own signed-in or rate-limited visitors reach that address: every question asked with a
+pass is billed to your key. A key with a daily cap, made for the chat box alone, keeps the cost
+within what you choose.
+
+Anyone can copy a pass out of a page, so one pass asks 20 questions at most unless you set
+`maxQuestions` (1 to 200). When they are used, the box says so and takes a new pass when this one
+runs out; words of your own go in `data-limit-text`.
+
+```javascript
+app.post('/chat-pass', async (req, res) => {
+  res.json(await client.createChatPass({
+    origin: 'https://example.com',   // the one site the pass works on
+    language: 'hi',                  // optional, as are model, birthDetails and memoryUserId
+    previousPass: req.body.previousPass,
+  }));
+});
+```
+
+A pass lasts 15 minutes unless `ttlSeconds` says otherwise (60 to 3600). The box asks for a new one
+by itself and the chat goes on. Attributes: `data-heading`, `data-accent`, `data-greeting`,
+`data-placeholder`, `data-send-label`, `data-error-text`, `data-busy-text` and
+`data-credentials="include"` when your address is on another site. An app can also place
+`<vedika-agent-chat>` itself and set `element.getPass = async (previousPass) => ({ pass, expiresAt })`.
+
 ### Live voice call links
 
 `createVoiceCall()` makes a live voice call link. Call it from your backend with your API key and
@@ -577,31 +659,37 @@ const link = await client.createVoiceCall({ language: 'hi', ttlSeconds: 600 });
 // The token is a credential: do not log it.
 ```
 
-A link can also name a saved `agent`, a `voice`, a speech `model` and a `speed` (0.7 to 1.2).
+A link can also name a saved `agent`, a `voice`, a speech `model` and a `speed` (0.7 to 1.2). Where the
+model offers them it takes `stability` (0 to 1) and `volume` (0.5 to 2). `variables` fills the
+`{{name}}` places of the agent, and `show: ['chart']` lets the AI draw a birth chart in the call.
+[Every field](https://vedika.io/developers/voice/call-link.html#request).
 
 `askVoice()` takes `persona` to pick the voice of a spoken answer.
 
-### Speed Modes
+### Models
 
-Choose a supported tier for your operation and plan. Response time depends on the route, request complexity, answer length and selected tier; tier names do not guarantee a fixed duration.
+Vedika Pro Ultra answers when you leave `model` out. Vedika Pro Ultra Max is the stronger model and costs more; `getModels()` has both prices. The controls below work on both. Response time depends on the question, the answer length and `effort`.
 
 ```javascript
-// Select the fast tier when supported by your route and plan
-const fastResp = await client.askQuestion({
+// Vedika Pro Ultra: a short answer
+const shortResp = await client.askQuestion({
   question: 'Quick career check?',
   birthDetails: birthInfo,
-  speed: 'fast'  // Optimized for latency
+  detail: 'brief'
 });
 
-// Standard is the default tier; language and answer controls depend on the route
+// Vedika Pro Ultra Max: the stronger model
 const fullResp = await client.askQuestion({
   question: 'Full career analysis?',
   birthDetails: birthInfo,
-  speed: 'standard'  // Comprehensive response
+  model: 'pro-ultra-max',
+  detail: 'detailed'
 });
 ```
 
-### Pro Ultra and answer-length controls
+Older code keeps working. `speed` chose between levels that are retired: `'standard'`, `'fast'` and `'eco'` are still accepted and answered by Vedika Pro Ultra, at its price. Leave it out in new code.
+
+### Answer length, depth and other controls
 
 `askQuestion`, `streamQuestion` and `askQuestionStream` send these optional
 fields only when you set them. `askVastuReport` supports all the controls in
@@ -609,70 +697,60 @@ this table except `effort`.
 
 | Field | Value |
 | --- | --- |
-| `speed` | `'standard'` (default), `'fast'`, `'eco'` or `'pro-ultra'` |
-| `version` | Standard only. The legacy labels `'2.5'` and `'2'` both use the same unified engine as an unversioned Standard request. |
-| `detail` | Answer length. Choose `'brief'`, `'standard'` or `'detailed'`. Without an explicit `effort`, Pro Ultra also uses `detail` to choose reasoning depth. |
-| `effort` | Reasoning depth for questions on Pro Ultra and Standard on the unified engine, including Standard with `version: '2.5'`. Choose `'low'`, `'medium'`, `'high'` or `'max'`. Omit it to keep the tier's rule. |
-| `maxTokens` | Integer output-token limit, 1 to 4000 (1 to 8192 on `eco`, 1 to 128,000 on `pro-ultra`). Default 2500 (2000 on `fast`, 8192 on `eco` and `pro-ultra`) when you set neither `maxTokens` nor `detail`. A whole number outside the range is clamped to it. |
-| `stop` | One string, or 1 to 4 strings of 1 to 64 characters each. All tiers accept it, including Standard with either version label. |
-| `seed` | Integer sampling hint for `'fast'` and `'eco'`. Identical output is not guaranteed. Standard accepts and ignores it with or without a version. Pro Ultra refuses it. |
+| `model` | `'pro-ultra'` (left out means this) or `'pro-ultra-max'`, the stronger model, which costs more. |
+| `detail` | Answer length. Choose `'brief'`, `'standard'` or `'detailed'`. It does not change how deeply it thinks: that is `effort`. |
+| `effort` | How deeply it thinks: `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. Left out, it is `'medium'`, whatever `detail` is. |
+| `thinking` | `{ type: 'disabled' }` answers without thinking first; it goes with `effort` `'high'` or lower. Pro Ultra Max always thinks. |
+| `maxTokens` | The most tokens the model may write, its thinking included: an integer from 1 to 128,000. Left out, the written answer has 8,192 and thinking has room of its own. A whole number outside the range is clamped to it. |
+| `stop` | One string, or a list of as many as you need: none empty, 8,192 bytes together. |
+
+`speed`, `version` and `seed` belong to the retired levels. Older code that sends them still gets an answer from Vedika Pro Ultra; leave them out in new code.
 
 ```javascript
 const brief = await client.askQuestion({
   question: 'What are my career prospects this year?',
   birthDetails,
-  speed: 'pro-ultra',
   detail: 'brief',    // a complete, shorter answer
-  maxTokens: 600,     // output-token limit for this answer
-  stop: ['END']       // one string, or up to 4
-});
-
-// Standard accepts the retired version label and ignores the seed
-const legacy = await client.askQuestion({
-  question: 'Full career analysis?',
-  birthDetails,
-  speed: 'standard',
-  version: '2',
-  seed: 42
+  maxTokens: 4096,    // limit on thinking and answer together
+  stop: ['END']       // one string, or as many as you need
 });
 ```
 
 The SDK passes your values through to the API, which checks them before
 billing. Higher effort can increase response time and token usage. Tokens
-are billed at the tier's rates.
+are billed at the model's rates.
 
 | Refusal | Code | Charged |
 | --- | --- | --- |
-| `seed` on Pro Ultra or `effort` on Fast or Eco | 400 `CONTROL_UNSUPPORTED_FOR_TIER` | No |
+| `seed` sent together with `speed: 'pro-ultra'` | 400 `CONTROL_UNSUPPORTED_FOR_TIER` | No |
 | Unknown `effort` value | 400 `INVALID_EFFORT` | No |
-| Explicit `version: '2.5'` when the unified engine is unavailable | 503 `VERSION_UNAVAILABLE` | No |
+| Unknown `model` value | 400 `INVALID_MODEL` | No |
+| `thinking` off with `effort` `'xhigh'` or `'max'`, or off on Pro Ultra Max | 400 `INVALID_THINKING` | No |
 | `detail` is not `brief`, `standard` or `detailed` | 400 `INVALID_DETAIL` | No |
-| `stop` is not 1 to 4 strings of 1 to 64 characters | 400 `INVALID_STOP` | No |
+| `stop` has an empty string, or more than 8,192 bytes together | 400 `INVALID_STOP` | No |
 | A `stop` sequence matched before any answer text was written | 400 `STOP_MATCHED_BEFORE_ANSWER` (on a stream, an `error` event). Change or remove `stop`. | No |
-| `detail: 'detailed'` with a `maxTokens` below 384 (not on `eco`) | 400 `DETAIL_BUDGET_CONFLICT` | No |
-| `version` with a speed other than standard, or a value other than `'2'` or `'2.5'` | 400 `VALIDATION_ERROR` | No |
-| Pro Ultra cannot serve right now | 503 `PRO_ULTRA_UNAVAILABLE`, raised as `ProUltraUnavailableError` | No |
-| Pro Ultra used its whole output budget before writing any text, and the request had no birth chart | 400 `OUTPUT_BUDGET_EXHAUSTED`, raised as `OutputBudgetExhaustedError` | No |
+| `version` sent together with `speed: 'pro-ultra'`, or a value other than `'2'` or `'2.5'` | 400 `VALIDATION_ERROR` | No |
+| The model cannot serve right now | 503 `PRO_ULTRA_UNAVAILABLE`, raised as `ProUltraUnavailableError` | No |
+| The whole output budget was used before any text was written | 400 `OUTPUT_BUDGET_EXHAUSTED`, raised as `OutputBudgetExhaustedError` | No |
 
-`QuestionErrorCode` includes `CONTROL_UNSUPPORTED_FOR_TIER`, `VERSION_UNAVAILABLE`
-and `ECO_UNAVAILABLE`. For `INVALID_EFFORT` and `VALIDATION_ERROR`, compare
-`error.code` directly with the code string.
+`QuestionErrorCode` has the codes of the question routes. For `INVALID_EFFORT` and
+`VALIDATION_ERROR`, compare `error.code` directly with the code string.
 
 ```javascript
 const { ProUltraUnavailableError, OutputBudgetExhaustedError, QuestionErrorCode, VedikaAPIError } = require('@vedika-io/sdk');
 
 try {
-  const answer = await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', maxTokens: 600 });
+  const answer = await client.askQuestion({ question, birthDetails, maxTokens: 4096 });
   console.log(answer.answer);
 } catch (error) {
   if (error instanceof ProUltraUnavailableError) {
-    // 503, not charged, and no other tier answered in its place.
+    // 503, not charged.
     console.error(`Pro Ultra is unavailable; try again in ${error.retryAfter ?? 5}s`);
   } else if (error instanceof OutputBudgetExhaustedError) {
     // 400, not charged. Retry with a higher maxTokens, or detail: 'brief'.
     console.error(error.message);
   } else if (error instanceof VedikaAPIError && error.code === QuestionErrorCode.CONTROL_UNSUPPORTED_FOR_TIER) {
-    console.error('Drop the control the tier does not support:', error.message);
+    console.error('Drop the setting it does not support:', error.message);
   } else {
     throw error;
   }
@@ -687,8 +765,8 @@ limit, the response comes back with `metadata.finishReason` set to `'length'`
 stop mid-sentence, so check `truncated` before showing it as final, then ask
 again with a higher `maxTokens` or `detail: 'brief'`. Every answer, cut off
 or not, carries `finishReason` and `truncated`, whatever you sent: a finished
-answer reads `'complete'` and `truncated: false`. On Vedika Pro Ultra a `stop`
-match reads `'stopSequence'`; on the other speeds it reads `'complete'`.
+answer reads `'complete'` and `truncated: false`. A `stop` match reads
+`'stopSequence'`.
 
 A stream reports a cut-off the same way, on the `metadata` of its `completed`
 frame: `finishReason`, `truncated`, `degraded: true` and
@@ -696,18 +774,17 @@ frame: `finishReason`, `truncated`, `degraded: true` and
 text it already delivered stays with you.
 
 ```javascript
-const answer = await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', maxTokens: 300 });
+const answer = await client.askQuestion({ question, birthDetails, maxTokens: 300 });
 if (answer.metadata?.truncated) {
   console.warn(`Cut off (${answer.metadata.finishReason}); not charged. Retry with a higher maxTokens.`);
 }
 ```
 
-On Pro Ultra, `maxTokens` covers the written answer and goes up to 128,000. Thinking
-is extra and billed as output; the two together never pass 128,000.
+`maxTokens` covers thinking and the written answer together and goes up to
+128,000, so leave room for both. Both are billed as output.
 `metadata.usage` and `metadata.cost` report what was actually used. A question that spends all its
-tokens on thinking, before any text is written, is never charged: with a
-birth chart you get the response above (`budget_truncated`, with a chart-only
-answer), without one the 400 `OUTPUT_BUDGET_EXHAUSTED`.
+tokens on thinking, before any text is written, is never charged: it is
+the 400 `OUTPUT_BUDGET_EXHAUSTED`.
 
 ### Search the web, and your own instructions
 
@@ -715,7 +792,6 @@ answer), without one the 400 `OUTPUT_BUDGET_EXHAUSTED`.
 const answer = await client.askQuestion({
   question: 'What time does the Kashi Vishwanath temple open today?',
   birthDetails,
-  speed: 'pro-ultra',
   webSearch: true
 });
 console.log(answer.answer);
@@ -725,10 +801,10 @@ console.log(answer.webSearch?.searches, answer.webSearch?.priceUsd);
 
 | Field | What it does |
 | --- | --- |
-| `webSearch` | `true` lets the answer search the web and read pages. The model decides on each turn whether a search helps, so `searches` can be 0. Each search costs USD 0.02, at most 5 for one answer. Works on Pro Ultra; the other speeds ignore it. |
+| `webSearch` | `true` lets the answer search the web and read pages. The model decides on each turn whether a search helps, so `searches` can be 0. Each search costs USD 0.02, at most 5 for one answer. |
 | `systemPrompt` | Your own instructions for the assistant (Enterprise). Leave it out to use the default saved on your key or account; send `''` to skip that default. |
-| `promptSystem` | The answer style: `'vedic'`, `'kp'`, `'western'`, `'vastu'`, `'numerology'`, `'faith'` or `'general'`. Without it the style is picked from the question. On Pro Ultra `'vedic'`, `'western'`, `'kp'` and `'vastu'` also pick the chart system when `system` is not set, and it is kept with the chat. |
-| `thinkingSummary` | Streams only. `true` adds a short note on how the model reasoned. Standard and Pro Ultra give one, though not on every turn. |
+| `promptSystem` | The answer style: `'vedic'`, `'kp'`, `'western'`, `'vastu'`, `'numerology'`, `'faith'` or `'general'`. Without it the style is picked from the question. `'vedic'`, `'western'`, `'kp'` and `'vastu'` also pick the chart system when `system` is not set, and it is kept with the chat. `'numerology'`, `'faith'` and `'general'` are accepted and change nothing. |
+| `thinkingSummary` | Streams only. `true` adds a short note on how the model reasoned, though not on every turn. |
 
 ### Models, prices and token counts
 
@@ -740,13 +816,12 @@ for (const model of models) {
   console.log(model.name, model.available, model.inputUsdPerMillion, model.outputUsdPerMillion);
 }
 
-const { inputTokens } = await client.countTokens({ question, speed: 'pro-ultra', conversationId });
+const { inputTokens } = await client.countTokens({ question, conversationId });
 ```
 
 `countTokens` takes the same fields as `askQuestion` and counts the question
 with its instructions, photos and saved conversation. The birth chart joins only
-when the answer is written, so the bill shows more tokens. Standard and Pro Ultra
-can be counted.
+when the answer is written, so the bill shows more tokens.
 
 ### Streaming Responses (Real-Time)
 
@@ -764,8 +839,7 @@ there, or call `askQuestion` if you do not need the events.
 // Stream responses for better UX
 for await (const chunk of client.askQuestionStream({
   question: 'What are my career prospects?',
-  birthDetails: birthInfo,
-  speed: 'standard'  // 'fast', 'eco' and 'pro-ultra' work on streaming too
+  birthDetails: birthInfo
 })) {
   process.stdout.write(chunk);
 }
@@ -801,10 +875,10 @@ event. Pass `conversationId` in the query to continue a conversation; both
 
 #### When the model asks you a question (`ask_user`)
 
-On Pro Ultra the model may ask the person a question instead of guessing. The
-`ask_user` event carries 1 to 4 questions, each with 2 to 4 options (`label` up
-to 40 characters, optional `description`, `recommended` and `preview`). Show
-them, then send the pick as the next question on the same conversation; the
+The model may ask the person a question instead of guessing. The
+`ask_user` event carries 1 to 4 questions, each with up to 4 options (a `label`,
+and `recommended` on one the model suggests), or none when the person types the
+answer. Show them, then send the pick as the next question on the same conversation; the
 server keeps no pending state. A client that ignores the event still sees the
 questions as plain lines at the end of `completed.response`.
 
@@ -820,24 +894,23 @@ if (first.askUser) {
 }
 ```
 
-On Pro Ultra every new request gets a new answer. Only a repeat of the same
+Every new request gets a new answer. Only a repeat of the same
 request with the same `Idempotency-Key` within 6 hours returns the same answer, free.
 
 #### Files with a question
 
 Send files, such as an old reading as a PDF, and the answer uses them. A file is
 a PDF or plain text (`text/plain`, `text/csv`, `text/markdown` or
-`application/json`). There is no limit on the number of files or pages beyond the
-25 MB request body, and all of it must fit in what one question holds (1,000,000
-tokens). Send a larger PDF by https link: a block with
-`source: {type: "url", url: ...}`. Needs speed `pro-ultra`. A refused file is not
+`application/json`). A PDF may have at most 600 pages and no password. Everything
+sent must fit in what one question holds (1,000,000 tokens), and we add no limit
+beyond the 25 MB request body. Send a larger PDF by https link: a block with
+`source: {type: "url", url: ...}`. A refused file is not
 charged; `AttachmentInputErrorCode` names the reasons.
 
 ```javascript
 const reading = await client.askQuestion({
   question: 'What did this reading say about my career, and does my chart agree?',
   birthDetails,
-  speed: 'pro-ultra',
   attachments: [{
     data: await fs.promises.readFile('reading-2024.pdf'),
     mediaType: 'application/pdf',
@@ -851,15 +924,13 @@ const reading = await client.askQuestion({
 Name what your app can show in `show`: `chart` (a drawn birth, transit or dasha
 chart), `art` (a drawn planet or sign) and `card` (the result of one
 calculation). The model makes one only when you name it and it helps the answer.
-With `file` it makes a sheet or document when the person asks for one. You get its
-content in `files`, and your app builds the .xlsx or .docx.
-Leave `show` out and the answer is words only. Needs `speed: 'pro-ultra'`.
+Leave `show` out and the answer is words only. A finished file the model wrote with
+code, such as a CSV, always comes in `files`, with its `id`.
 
 ```javascript
 const shown = await client.askQuestion({
   question: 'Show me my birth chart and explain my Moon',
   birthDetails,
-  speed: 'pro-ultra',
   show: ['chart', 'card'],
 });
 for (const chart of shown.charts ?? []) showImage(chart.dataUrl, chart.alt);  // an SVG data URL
@@ -877,7 +948,7 @@ the key (dashboard, AI defaults), the next chat can use what was saved for that 
 You can read, correct and delete it:
 
 ```javascript
-await client.askQuestion({ question, birthDetails, speed: 'pro-ultra', memoryUserId: 'user_42' });
+await client.askQuestion({ question, birthDetails, memoryUserId: 'user_42' });
 
 const saved = await client.getMemory('user_42');               // { memoryUserId, text, updatedAt }
 await client.replaceMemory('user_42', 'Prefers short answers in Hindi.');
@@ -886,22 +957,53 @@ await client.deleteMemory('user_42');                          // works with mem
 
 #### Your own tools
 
-Tools need speed `pro-ultra`. Name your tools with a question: names are 1 to 128
+Name your tools with a question: names are 1 to 128
 letters, digits, `_` or `-`, and the input schema can be any schema the model API
 takes. `toolChoice` says which tool the model may or must call. You can also send the model
 API's own tools that your app runs, with a `type` that starts with `bash_`,
 `text_editor_`, `computer_`, `browser_`, `memory_` or `wait_`, and with their own keys, which are sent as written.
 The `computer_toolset_20260801` and `browser_toolset_20260801` toolsets take no `name`, and their calls carry `toolsetName`. When the answer needs a tool, the turn stops
 and the call comes back; run it in your app and send the same question again
-with the result. `input` is what the model wrote: check it before you use it. A turn waits one
-hour for its results. Each request is charged for its own answer work only;
-your tool's run is never charged.
+with the result. `input` is what the model wrote: check it before you use it. A turn waits
+24 hours for its results, 7 days with an Enterprise key. A request that stops on your tools
+costs its tokens and no platform fee; the request that brings the answer carries the fee.
+Your tool's run is never charged.
+
+`runTools` does that for you. Give each tool a `run` function: every call goes to
+it, and the results go back with the same question until an answer asks for no
+tool. **Each round is a request of its own and is paid for.**
+
+```javascript
+const answer = await client.runTools({
+  question: 'Which of my saved dates suits a house move?',
+  birthDetails,
+  tools: [{
+    name: 'saved_dates',
+    description: 'The dates this person saved in the app.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    run: async (input, call) => ({ dates: await loadSavedDates() }), // text, content blocks or an object
+  }],
+}, { maxIterations: 10 });
+console.log(answer.answer);
+```
+
+A `run` that throws, and a call with no `run`, go back to the model as a failed
+result (`isError`). `maxIterations` is the most requests to make; leave it out for
+no limit. **With `toolChoice` of type `any` or `tool` you must set it**: every round is
+made to call a tool again, so without a limit the loop does not end and each round is
+paid. When the last one still asks for tools, the answer comes back with
+`toolUses` and `toolTurnId`, and those calls are not run. An `idempotencyKey` is
+the key of the first request; each later round has its own. An array that `run`
+returns is read as content blocks, so put your own list inside an object. Once an
+action of the computer or browser toolset fails, the later actions of that toolset
+in the same turn are not run.
+
+To run the calls yourself, or on a stream:
 
 ```javascript
 const ask = {
   question: 'Which of my saved dates suits a house move?',
   birthDetails,
-  speed: 'pro-ultra',
   tools: [{
     name: 'saved_dates',
     description: 'The dates this person saved in the app.',
@@ -980,7 +1082,7 @@ The client retries only when a repeat cannot charge you twice, and it reads the 
 | 429 `RATE_LIMIT_EXCEEDED` | Waits the body `retryAfter` (up to 30 s), then retries. A longer wait is raised as `RateLimitError` with `retryAfter`. |
 | 429 `DAILY_LIMIT_EXCEEDED` | Never retried. `DailyLimitExceededError`: the allowance is gone until tomorrow. |
 | 429 `MONTHLY_SPEND_LIMIT_REACHED` | Never retried. `RateLimitError` with `code` `MONTHLY_SPEND_LIMIT_REACHED`: the account's monthly spend limit is reached and clears only in the new month, or when the owner raises or removes it under Billing. |
-| 400 (any code, including `CONTROL_UNSUPPORTED_FOR_TIER`, `DETAIL_BUDGET_CONFLICT`, `STOP_MATCHED_BEFORE_ANSWER` and `OUTPUT_BUDGET_EXHAUSTED`) | Never retried, and the SDK never changes your settings to make a retry fit. The request was refused before billing; change it and send it again. |
+| 400 (any code, including `CONTROL_UNSUPPORTED_FOR_TIER`, `STOP_MATCHED_BEFORE_ANSWER` and `OUTPUT_BUDGET_EXHAUSTED`) | Never retried, and the SDK never changes your settings to make a retry fit. The request was refused before billing; change it and send it again. |
 | 502 / 503 / 504 or a dropped connection | Retried under the same idempotency key, so a billed call is charged once. |
 | 503 `PRO_ULTRA_UNAVAILABLE` | Retried like any 503: `askQuestion` and `askVastuReport` carry a key, so they are sent again, always on Pro Ultra. After the last retry it is raised as `ProUltraUnavailableError` with `retryAfter`. `askQuestionStream` is never retried. |
 
@@ -1183,17 +1285,3 @@ Use the SDK when your application needs structured chart data, conversational re
 **Astrology APIs with structured calculations and conversational readings.**
 
 Get started: https://vedika.io
-
-### User safety context
-
-JSON responses and SSE `completed` events may include optional `metadata.safety`:
-
-```json
-{"category":"user_crisis","source":"prior_user","imminent":false,"supportCard":"Full localized support copy"}
-```
-
-This marker describes actual current or earlier owned **user** crisis context. Model-output refusal, generic filtering, and classifier outage alone do not create it. `source` is `current_user` or `prior_user`; `imminent` is a boolean. Existing consumers may ignore this optional field.
-
-For a new ordinary question after earlier user distress, the normal answer and receipt are preserved. On a complete answer, `supportCard` contains the existing full localized support copy; show it as a separate nonblocking card alongside the answer. Do not append it to the answer, replace the answer, or infer a charge from this metadata. Current crisis and neutral follow-ups return the full free card in the primary response, with no `supportCard` duplication. Vedika Pro Ultra (`speed: "pro-ultra"`) sends no such card and no `metadata.safety`: the model answers the message itself.
-
-JavaScript reads `response.metadata?.safety`; Python reads `response.safety` (also retained under `response.raw["metadata"]["safety"]`). SSE callers read the same object from the raw `completed` payload. A crisis card returned during conversation-store failure carries `metadata.degradedReason="conversation_memory_unavailable"`; the API does not claim the crisis counter was saved. A neutral request whose conversation authority cannot be read fails with `CONVERSATION_STORE_UNAVAILABLE` and no answer charge.

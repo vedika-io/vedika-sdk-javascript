@@ -30,11 +30,11 @@ async function serve(answer) {
 }
 
 describe('Vastu job inventory', () => {
-  test('all 147 logical paths are declared, with the right verb for each job path', () => {
+  test('all 148 logical paths are declared, with the right verb for each job path', () => {
     const contracts = VedikaClient.VASTU_OPERATION_CONTRACTS;
-    expect(VedikaClient.VASTU_OPERATIONS).toHaveLength(147);
-    expect(new Set(VedikaClient.VASTU_OPERATIONS).size).toBe(147);
-    expect(Object.keys(contracts)).toHaveLength(147);
+    expect(VedikaClient.VASTU_OPERATIONS).toHaveLength(148);
+    expect(new Set(VedikaClient.VASTU_OPERATIONS).size).toBe(148);
+    expect(Object.keys(contracts)).toHaveLength(148);
     expect(contracts.jobs.method).toBe('POST');
     expect(contracts['jobs/{id}'].method).toBe('GET');
     expect(contracts['jobs/{id}/results'].method).toBe('GET');
@@ -169,6 +169,17 @@ describe('chat upload and reportRef', () => {
     await client.askVastuReport({ question: 'What first?', reportRef: { type: 'upload', id: UPLOAD } });
     expect(post.mock.calls[0][1].vastuContext).toEqual({ reportRef: { type: 'upload', id: UPLOAD } });
     expect(post.mock.calls[0][1].vastuContext.report).toBeUndefined();
+  });
+
+  test('askVastuReport takes the home itself: its plan, or a saved home by its id', async () => {
+    for (const home of [{ plan: { rooms: [{ name: 'kitchen', zone: 'SW' }] } }, { propertyId: 'prop_1' }]) {
+      const client = new VedikaClient({ apiKey: 'vk_test' });
+      const post = jest.spyOn(client.client, 'post').mockResolvedValue({ data: { answer: 'ok' } });
+      await client.askVastuReport({ question: 'What first?', ...home });
+      expect(post.mock.calls[0][1].vastuContext).toEqual(home);
+      await expect(client.askVastuReport({ question: 'q', report: {}, ...home })).rejects.toThrow(/exactly one/);
+      expect(post).toHaveBeenCalledTimes(1);
+    }
   });
 
   test('askVastuReport refuses report plus reportRef and a malformed reference', async () => {

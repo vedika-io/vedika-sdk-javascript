@@ -5,6 +5,48 @@ All notable changes to the Vedika JavaScript SDK will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [4.4.0] - 2026-12-30
+
+### Security
+
+- The example in the client's doc comment imports `@vedika-io/sdk`; it named a package we do not own.
+- The file-saving sample writes into a new folder and never over a file already there.
+- Needs axios 1.22.0 or newer.
+- `tarot.cardOfTheDay()` and `tarot.draw()` fill the card and reading fields from the reply the API sends; they were left empty.
+- `DailyBundle` types what the API sends; its panchang parts were typed as strings and are objects.
+- The help for `vastuListingAssessment` names the input sources the API takes.
+
+### Added
+
+- `createVoiceCall()` takes `show`, so the AI can draw a chart or a card in a live call, `variables` for the `{{name}}` places of a saved agent, and `stability` and `volume` for the models that offer them.
+- `stop` takes a list of as many strings as you need, 8,192 bytes together; it was four of 64 characters. The texts say that a question whose whole output budget goes before any text is always a 400 `OUTPUT_BUDGET_EXHAUSTED`.
+- A question takes `container` (skills), sent as you write it, and `downloadFile(fileId)` returns the bytes of a file an answer made.
+- The 26 Vastu calls that judge a home take `plan`: the home as an earlier call returned it, in place of its rooms and outline. `vastuJobSubmit()` sends each flat type of a building once, as `plans`, and each flat says how it stands.
+- A room of a plan takes `fittings`: which way the bed, the cook, the toilet seat, the person at prayer and the desk face. The answer says in `fittings` what to keep and what to turn.
+- `createChatPass()` makes a short-lived pass for the chat box of the AI agent, which one script tag puts on your site. Your API key stays on your server.
+- `askVastuReport()` takes the home itself: `plan`, as a Vastu call returned it, or `propertyId`, a home you saved. It is checked before the answer, so your app makes no call of its own first.
+- Vastu answers that name a fault carry `remedySteps`: what to do today, how to arrange the room, what custom adds, what an owner and a tenant can do, and when to leave it as it is. The same fault gets the same steps from every call.
+- `runTools()` asks a question and runs your own tools for it: give each tool a `run` function, and the results go back until an answer asks for no tool. `maxIterations` limits the requests; set it when `toolChoice` is of type `any` or `tool`, or the loop does not end. A request that stops on your tools costs its tokens and no platform fee; the request that brings the answer carries the fee.
+- `model: 'pro-ultra-max'` on a Pro Ultra question has the stronger of the two models answer it.
+- `thinking: { type: 'disabled' }` on a Pro Ultra question answers without thinking first, and `effort` also takes `'xhigh'`.
+- `webSearch.results` on an answer: every page the searches returned, also when the answer cites none.
+- `QuestionFinishReason` has `'cancelled'`: you stopped the run of the answer, which is then the part already written.
+
+### Changed
+
+- `AnswerFile`, the type of `files` on an answer and of the `file` stream event, is now the finished file the API sends: `{ format: 'file', id, title, mimeType?, sizeBytes? }`. Read it with `downloadFile(file.id)`. The `excel` and `word` content shapes are gone, and files arrive whatever `show` says: `show: ['file']` changes nothing. `ChatPassFile` types the file a chat box page is sent, which has `download` in place of `id`.
+- `ChatPass` no longer declares `maxQuestions`, which the reply never held. The option you send to `createChatPass()` stays.
+- `maxTokens` covers thinking and the written answer together, as the API now counts it. It used to cover the answer alone. A small limit can end before any text is written: leave room for both, or send `thinking` as disabled.
+- `detail: 'detailed'` now goes with any `maxTokens`. The API no longer sends `DETAIL_BUDGET_CONFLICT`; the constant stays so that older code still compiles.
+- The guide and the help text name the two models, Vedika Pro Ultra and Vedika Pro Ultra Max, chosen with `model`. `speed`, `version` and `seed` belong to retired levels: older code keeps working, and Vedika Pro Ultra answers it, at its price.
+
+### Fixed
+
+- The help text of `RateLimitError` named old rate limits. It now points to the pricing page.
+- `matrimony.unifiedMatch()` and `matrimony.doshaCancellation()` send the two people as `male` and `female`, the groom first. 4.3.1 sent `person1` and `person2`, so check the order you pass.
+
 ## [4.3.1] - 2026-12-28
 
 ### Fixed
@@ -43,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `askUser` and `answerLimited` on the answer of `askQuestion()`, and `answerLimited` on `finalAnswer()`.
 - `getConversation()` reads one conversation back with its messages.
 - `QuestionErrorCode.ANSWER_DECLINED` and `QuestionErrorCode.INVALID_SHOW`.
+- `vastuPlanInstantReport()` reads a floor plan and makes the Vastu report from it in one call (`POST /v2/vastu/plan/instant-report`). It needs an idempotency key you keep, and `report` is empty with the reason beside it when the plan needs a person first.
 - `depth: 'deep'` on a palm reading (`palmistry.read()`) reads the palm more closely, at its own price. With it, `question` is what the person wants to know, and the reading answers it in `answer`, with `basedOn`. Add `birthDetails` and the answer uses the person's birth chart too; the reading then carries `chart` and `timing`.
 
 ### API
@@ -312,7 +355,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change.
 
 ### Fixed
-- Package artifacts no longer carry internal service or provider names.
+- The published packages no longer carry internal names.
 - Declination sandbox and executable examples match the live contract.
 
 ## [3.0.7] - 2026-09-07
@@ -615,8 +658,4 @@ We follow [Semantic Versioning](https://semver.org/):
 
 For the complete version history, see: https://github.com/vedika-io/vedika-sdk-javascript/releases
 
-[2.0.0]: https://github.com/vedika-io/vedika-sdk-javascript/releases/tag/v2.0.0
-[1.3.0]: https://github.com/vedika-io/vedika-sdk-javascript/releases/tag/v1.3.0
-[1.2.0]: https://github.com/vedika-io/vedika-sdk-javascript/releases/tag/v1.2.0
-[1.1.0]: https://github.com/vedika-io/vedika-sdk-javascript/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vedika-io/vedika-sdk-javascript/releases/tag/v1.0.0

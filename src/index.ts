@@ -6,7 +6,7 @@
  */
 
 export { VedikaClient } from './client';
-export type { StreamQuestionQuery, StreamRequestOptions, QuestionRequestOptions } from './client';
+export type { StreamQuestionQuery, StreamRequestOptions, QuestionRequestOptions, RunToolsOptions } from './client';
 export { QuestionStream, parseStreamEvent, askUserReplyText } from './stream-events';
 export type {
   AnswerStep,
@@ -29,10 +29,14 @@ export type {
   AnswerToolResult,
   AnswerToolUse,
   AnswerToolUseDelta,
+  RunnableTool,
 } from './agent-tools';
 // Adds `createVoiceCall` to VedikaClient.
 import './voice-call';
 export type { VoiceCallOptions, VoiceCallLink } from './voice-call';
+// Adds `createChatPass` to VedikaClient.
+import './chat-pass';
+export type { ChatPassOptions, ChatPass, ChatPassFile } from './chat-pass';
 export { uploadRoomCapture, mergeRoomCaptures } from './vastu-room-capture';
 export type {
   UploadRoomCaptureOptions,
@@ -49,6 +53,9 @@ export type {
   VastuPlanImportPdfRequest,
   VastuPlanImportImageResponse,
   VastuPlanImportPdfResponse,
+  VastuPlanInstantReportRequest,
+  VastuPlanInstantReportData,
+  VastuPlanInstantReportResponse,
   VastuPlanImportData,
   BirthDetails,
   QuestionResponse,
@@ -146,6 +153,8 @@ export type {
   VastuAssessmentsResponse,
   VastuJobIdOperation,
   VastuJobStatus,
+  VastuHomePlan,
+  VastuJobsFlat,
   VastuJobsRequest,
   VastuJobResultItem,
   VastuJobSubmitData,
@@ -225,7 +234,7 @@ export type {
 } from './palmistry';
 
 // Package metadata
-export const VERSION = '4.3.1';
+export const VERSION = '4.4.0';
 export const AUTHOR = 'Vedika Intelligence';
 export const HOMEPAGE = 'https://vedika.io';
 
